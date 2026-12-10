@@ -3,10 +3,11 @@ import { GraphicsSync } from '../core/Engine.js';
 import { FACE_UV } from './CharacterFaceHair.js';
 
 const _neutralVec3 = new THREE.Vector3(0, 0, 0);
+const _fallbackToonLightDir = { value: new THREE.Vector3(0.24, 0.62, 0.75).normalize() };
 
 /**
  * Crea un bloque prealocado de uniforms por personaje (0 GC por frame).
- * Compartido entre todos los materiales NPR del mismo personaje.
+ * Compartido entre todos los materiales cel-shaded del mismo personaje.
  */
 export function createMotionUniforms() {
   return {
@@ -30,181 +31,14 @@ function getMotionRef(motionUniforms) {
 }
 
 /**
- * Fábrica unificada de materiales NPR-Lumen estilizados para personajes (Three.js r160 / WebGL2).
- * Integrada con GraphicsSync, sin heightFog, con sombreado cálido en piel, Angel Ring en pelo,
- * Fresnel sheen y sway GPU en sedas/tul, y picos HDR controlados solo en gemas/oro.
+ * Devuelve el fragmento GLSL exacto del desplazamiento post-`#include <morphtarget_vertex>`
+ * para compartirlo sin desfase entre CharacterShader.js y CharacterOutline.js.
  *
- * @param {'skin'|'face'|'eyes'|'hair'|'silk'|'velvet'|'tulleSparkle'|'goldFiligree'|'crystalGem'} preset
- * @param {object} [params]
- * @param {object|null} [motionUniforms]
- * @returns {THREE.MeshStandardMaterial}
+ * @param {boolean} [isHair=false]
+ * @returns {string}
  */
-export function createCharacterMaterial(preset, params = {}, motionUniforms = null) {
-  const {
-    blinkMap = null,
-    swayScale = 1.0,
-    swayFreq = 2.4,
-    sheenColor = null,
-    sheenStrength = null,
-    shadowTint = null,
-    sparkleDensity = 1.0,
-    ...stdParams
-  } = params;
-
-  const isFace = preset === 'face';
-  const isSkin = preset === 'skin' || isFace;
-  const isEyes = preset === 'eyes';
-  const isHair = preset === 'hair';
-  const isSilk = preset === 'silk';
-  const isVelvet = preset === 'velvet';
-  const isTulle = preset === 'tulleSparkle';
-  const isGold = preset === 'goldFiligree';
-  const isGem = preset === 'crystalGem';
-
-  const defaults = {};
-  if (isSkin) {
-    defaults.roughness = stdParams.roughness ?? 0.82;
-    defaults.metalness = stdParams.metalness ?? 0.0;
-    defaults.vertexColors = stdParams.vertexColors ?? true;
-  } else if (isEyes) {
-    defaults.roughness = stdParams.roughness ?? 0.16;
-    defaults.metalness = stdParams.metalness ?? 0.04;
-  } else if (isHair) {
-    defaults.roughness = stdParams.roughness ?? 0.56;
-    defaults.metalness = stdParams.metalness ?? 0.02;
-    defaults.side = stdParams.side ?? THREE.DoubleSide;
-    defaults.vertexColors = stdParams.vertexColors ?? true;
-  } else if (isSilk) {
-    defaults.roughness = stdParams.roughness ?? 0.70;
-    defaults.metalness = stdParams.metalness ?? 0.02;
-    defaults.vertexColors = stdParams.vertexColors ?? true;
-  } else if (isVelvet) {
-    defaults.roughness = stdParams.roughness ?? 0.78;
-    defaults.metalness = stdParams.metalness ?? 0.02;
-    defaults.vertexColors = stdParams.vertexColors ?? true;
-  } else if (isTulle) {
-    defaults.roughness = stdParams.roughness ?? 0.45;
-    defaults.metalness = stdParams.metalness ?? 0.0;
-    defaults.transparent = true;
-    defaults.depthWrite = false;
-    defaults.side = stdParams.side ?? THREE.FrontSide;
-    defaults.opacity = stdParams.opacity ?? 0.36;
-  } else if (isGold) {
-    defaults.roughness = stdParams.roughness ?? 0.28;
-    defaults.metalness = stdParams.metalness ?? 0.78;
-    defaults.vertexColors = stdParams.vertexColors ?? true;
-  } else if (isGem) {
-    defaults.roughness = stdParams.roughness ?? 0.14;
-    defaults.metalness = stdParams.metalness ?? 0.12;
-    defaults.emissiveIntensity = stdParams.emissiveIntensity ?? 0.92;
-  }
-
-  const mat = new THREE.MeshStandardMaterial({ ...defaults, ...stdParams });
-  mat.userData.preserveRoughness = true;
-  mat.userData.charPreset = preset;
-
-  const motion = getMotionRef(motionUniforms);
-  const uBlinkMapRef = { value: blinkMap };
-  const uHasBlinkMapRef = { value: blinkMap ? 1.0 : 0.0 };
-  const uSwayScaleRef = { value: swayScale };
-  const uSwayFreqRef = { value: swayFreq };
-  const uSparkleDensityRef = { value: sparkleDensity };
-  const uShadowTintRef = {
-    value: new THREE.Color(
-      shadowTint ??
-        (isSkin ? 0xe2979c : isHair ? 0xc88a78 : isVelvet ? 0x201846 : 0x562c5c)
-    )
-  };
-  const uSheenColRef = {
-    value: new THREE.Color(
-      sheenColor ??
-        (isSkin ? 0xffd8ea : isHair ? 0xffe8c6 : isVelvet ? 0x9aaeff : isTulle ? 0xffe8fc : 0xffd6ec)
-    )
-  };
-  const uSheenStrengthRef = {
-    value: sheenStrength ?? (isSilk ? 0.34 : isVelvet ? 0.28 : isTulle ? 0.48 : isHair ? 0.32 : 0.22)
-  };
-
-  mat.userData.uBlinkMap = uBlinkMapRef;
-  mat.userData.uHasBlinkMap = uHasBlinkMapRef;
-  mat.userData.uSheenCol = uSheenColRef;
-  mat.userData.uShadowTint = uShadowTintRef;
-
-  const eyeUL = (FACE_UV?.eyeUL ?? 0.375).toFixed(4);
-  const eyeUR = (FACE_UV?.eyeUR ?? 0.625).toFixed(4);
-  const eyeV = (FACE_UV?.eyeV ?? 0.487).toFixed(4);
-
-  const cacheKey = `char_npr_${preset}_v2`;
-  mat.customProgramCacheKey = () => cacheKey;
-
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = GraphicsSync.uTime;
-    shader.uniforms.uNightFactor = GraphicsSync.uNightFactor;
-    shader.uniforms.uMoonDir = GraphicsSync.uMoonDir;
-    shader.uniforms.uMoonColor = GraphicsSync.uMoonColor;
-    shader.uniforms.uWindDir = GraphicsSync.uWindDir;
-    shader.uniforms.uWindStrength = GraphicsSync.uWindStrength;
-
-    shader.uniforms.uMoveVel = motion.uMoveVel;
-    shader.uniforms.uSwayAmp = motion.uSwayAmp;
-    shader.uniforms.uTurnVel = motion.uTurnVel;
-    shader.uniforms.uBlink = motion.uBlink;
-    shader.uniforms.uRideFactor = motion.uRideFactor;
-
-    shader.uniforms.uBlinkMap = uBlinkMapRef;
-    shader.uniforms.uHasBlinkMap = uHasBlinkMapRef;
-    shader.uniforms.uSwayScale = uSwayScaleRef;
-    shader.uniforms.uSwayFreq = uSwayFreqRef;
-    shader.uniforms.uSparkleDensity = uSparkleDensityRef;
-    shader.uniforms.uShadowTint = uShadowTintRef;
-    shader.uniforms.uSheenCol = uSheenColRef;
-    shader.uniforms.uSheenStrength = uSheenStrengthRef;
-
-    const enableVertexSway = isHair || isSilk || isVelvet || isTulle;
-
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        /* glsl */ `
-        #include <common>
-        ${isSkin ? '#define USE_SMOOTH_NORMAL' : ''}
-        attribute vec3 aSmoothNormal;
-        attribute float aSwayWeight;
-        attribute float aStrandPhase;
-
-        uniform float uTime;
-        uniform float uWindStrength;
-        uniform vec3 uMoveVel;
-        uniform float uSwayAmp;
-        uniform float uTurnVel;
-        uniform float uRideFactor;
-        uniform float uSwayScale;
-        uniform float uSwayFreq;
-
-        varying vec3 vCharWorldPos;
-        varying vec3 vCharWorldNormal;
-        varying vec3 vCharViewNormal;
-        varying vec2 vCharUv;
-        varying float vCharSway;
-        `
-      )
-      .replace(
-        '#include <beginnormal_vertex>',
-        /* glsl */ `
-        #include <beginnormal_vertex>
-        #ifdef USE_SMOOTH_NORMAL
-          if (length(aSmoothNormal) > 0.01) {
-            float faceFrontMask = smoothstep(-0.1, 0.45, objectNormal.z);
-            objectNormal = normalize(mix(objectNormal, normalize(aSmoothNormal), 0.82 * faceFrontMask));
-          }
-        #endif
-        `
-      )
-      .replace(
-        '#include <morphtarget_vertex>',
-        /* glsl */ `
-        #include <morphtarget_vertex>
-        ${enableVertexSway ? /* glsl */ `
+export function getCharacterSwayGLSL(isHair = false) {
+  return /* glsl */ `
         float charSwayW = clamp(aSwayWeight, 0.0, 1.0);
         if (charSwayW > 0.001) {
           float phase = aStrandPhase;
@@ -235,13 +69,258 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
                transformed.z += (outXZ.y * max(0.0, outPush) + breeze * 0.006 * (0.3 + amp) + drag.z * dampRide) * wCurve;`
           }
         }
-        ` : ''}
+        `;
+}
+
+/**
+ * Fábrica unificada de materiales anime cel-shaded estilizados para personajes (Three.js r160 / WebGL2).
+ * Anula el look PBR plástico, aplica cel-shading en 2-3 bandas nítidas con sombras pintadas a mano,
+ * precompensación pastel ACES, ojos 100% unlit, Angel Ring de borde duro y soft-clamps anti-bloom.
+ *
+ * @param {'skin'|'face'|'eyes'|'hair'|'silk'|'velvet'|'tulleSparkle'|'goldFiligree'|'crystalGem'} preset
+ * @param {object} [params]
+ * @param {object|null} [motionUniforms]
+ * @returns {THREE.MeshStandardMaterial}
+ */
+export function createCharacterMaterial(preset, params = {}, motionUniforms = null) {
+  const {
+    blinkMap = null,
+    swayScale = 1.0,
+    swayFreq = 2.4,
+    sheenColor = null,
+    sheenStrength = null,
+    shadowTint = null,
+    sparkleDensity = 1.0,
+    isDarkHair = false,
+    toonThreshold = null,
+    toonSmooth = null,
+    ...stdParams
+  } = params;
+
+  const isFace = preset === 'face';
+  const isSkin = preset === 'skin' || isFace;
+  const isEyes = preset === 'eyes';
+  const isHair = preset === 'hair';
+  const isSilk = preset === 'silk';
+  const isVelvet = preset === 'velvet';
+  const isTulle = preset === 'tulleSparkle';
+  const isGold = preset === 'goldFiligree';
+  const isGem = preset === 'crystalGem';
+  const isToonPreset = isSkin || isHair || isSilk || isVelvet || isGold;
+
+  const defaults = {};
+  if (isSkin) {
+    defaults.roughness = 0.92;
+    defaults.metalness = 0.0;
+    defaults.envMapIntensity = 0.04;
+    defaults.vertexColors = stdParams.vertexColors ?? true;
+  } else if (isEyes) {
+    defaults.roughness = stdParams.roughness ?? 0.45;
+    defaults.metalness = 0.0;
+    defaults.envMapIntensity = 0.04;
+  } else if (isHair) {
+    defaults.roughness = 0.92;
+    defaults.metalness = 0.0;
+    defaults.envMapIntensity = 0.04;
+    defaults.side = stdParams.side ?? THREE.DoubleSide;
+    defaults.vertexColors = stdParams.vertexColors ?? true;
+  } else if (isSilk) {
+    defaults.roughness = 0.92;
+    defaults.metalness = 0.0;
+    defaults.envMapIntensity = 0.04;
+    defaults.vertexColors = stdParams.vertexColors ?? true;
+  } else if (isVelvet) {
+    defaults.roughness = 0.92;
+    defaults.metalness = 0.0;
+    defaults.envMapIntensity = 0.04;
+    defaults.vertexColors = stdParams.vertexColors ?? true;
+  } else if (isTulle) {
+    defaults.roughness = 0.92;
+    defaults.metalness = 0.0;
+    defaults.envMapIntensity = 0.04;
+    defaults.transparent = true;
+    defaults.depthWrite = false;
+    defaults.side = stdParams.side ?? THREE.FrontSide;
+    defaults.opacity = stdParams.opacity ?? 0.36;
+  } else if (isGold) {
+    defaults.roughness = 0.26;
+    defaults.metalness = stdParams.metalness ?? 0.78;
+    defaults.envMapIntensity = 0.35;
+    defaults.vertexColors = stdParams.vertexColors ?? true;
+  } else if (isGem) {
+    defaults.roughness = 0.14;
+    defaults.metalness = stdParams.metalness ?? 0.12;
+    defaults.envMapIntensity = 0.35;
+    defaults.emissiveIntensity = stdParams.emissiveIntensity ?? 0.92;
+  }
+
+  const matParams = { ...defaults, ...stdParams };
+  if (isSkin || isHair || isSilk || isVelvet) {
+    matParams.metalness = 0.0;
+    matParams.roughness = 0.92;
+    matParams.envMapIntensity = 0.04;
+  } else if (isGold) {
+    matParams.roughness = 0.26;
+    matParams.envMapIntensity = 0.35;
+  } else if (isGem) {
+    matParams.roughness = 0.14;
+    matParams.envMapIntensity = 0.35;
+  } else if (isTulle || isEyes) {
+    matParams.metalness = 0.0;
+    matParams.envMapIntensity = 0.04;
+  }
+
+  const mat = new THREE.MeshStandardMaterial(matParams);
+  mat.userData.preserveRoughness = true;
+  mat.userData.preserveEnvMapIntensity = true;
+  mat.userData.charPreset = preset;
+
+  const defaultShadowTint = isSkin
+    ? 0xe0abb0
+    : isSilk
+      ? 0xc28fb8
+      : isVelvet
+        ? 0x7380c7
+        : isHair
+          ? (isDarkHair ? 0x94758f : 0xc99e70)
+          : isGold
+            ? 0xc28547
+            : 0xc28fb8;
+
+  const defaultToonThreshold = isSkin ? 0.02 : (isHair || isSilk) ? 0.08 : (isVelvet || isGold) ? 0.10 : 0.05;
+  const defaultToonSmooth = (isSkin || isGold) ? 0.025 : 0.035;
+
+  const motion = getMotionRef(motionUniforms);
+  const uBlinkMapRef = { value: blinkMap };
+  const uHasBlinkMapRef = { value: blinkMap ? 1.0 : 0.0 };
+  const uSwayScaleRef = { value: swayScale };
+  const uSwayFreqRef = { value: swayFreq };
+  const uSparkleDensityRef = { value: sparkleDensity };
+  const uIsDarkHairRef = { value: isDarkHair ? 1.0 : 0.0 };
+  const uToonThresholdRef = { value: toonThreshold ?? defaultToonThreshold };
+  const uToonSmoothRef = { value: toonSmooth ?? defaultToonSmooth };
+  const uShadowTintRef = {
+    value: new THREE.Color(shadowTint ?? defaultShadowTint)
+  };
+  const uSheenColRef = {
+    value: new THREE.Color(
+      sheenColor ??
+        (isSkin ? 0xffd8ea : isHair ? 0xffe8c6 : isVelvet ? 0x9aaeff : isTulle ? 0xffe8fc : 0xffd6ec)
+    )
+  };
+  const uSheenStrengthRef = {
+    value: sheenStrength ?? (isSilk ? 0.34 : isVelvet ? 0.28 : isTulle ? 0.48 : isHair ? 0.32 : 0.22)
+  };
+
+  mat.userData.uBlinkMap = uBlinkMapRef;
+  mat.userData.uHasBlinkMap = uHasBlinkMapRef;
+  mat.userData.uSheenCol = uSheenColRef;
+  mat.userData.uShadowTint = uShadowTintRef;
+  mat.userData.uShadowColor = uShadowTintRef;
+  mat.userData.uIsDarkHair = uIsDarkHairRef;
+  mat.userData.uToonThreshold = uToonThresholdRef;
+  mat.userData.uToonSmooth = uToonSmoothRef;
+
+  const eyeUL = (FACE_UV?.eyeUL ?? 0.375).toFixed(4);
+  const eyeUR = (FACE_UV?.eyeUR ?? 0.625).toFixed(4);
+  const eyeV = (FACE_UV?.eyeV ?? 0.487).toFixed(4);
+  const eyeHalfU = (FACE_UV?.eyeHalfU ?? 0.076).toFixed(4);
+  const eyeHalfV = (FACE_UV?.eyeHalfV ?? 0.078).toFixed(4);
+
+  const cacheKey = `char_cel_${preset}_v3`;
+  mat.customProgramCacheKey = () => cacheKey;
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = GraphicsSync.uTime;
+    shader.uniforms.uNightFactor = GraphicsSync.uNightFactor;
+    shader.uniforms.uMoonDir = GraphicsSync.uMoonDir;
+    shader.uniforms.uMoonColor = GraphicsSync.uMoonColor;
+    shader.uniforms.uWindDir = GraphicsSync.uWindDir;
+    shader.uniforms.uWindStrength = GraphicsSync.uWindStrength;
+    shader.uniforms.uToonLightDir =
+      GraphicsSync?.uToonLightDir || GraphicsSync?.uMoonDir || _fallbackToonLightDir;
+
+    shader.uniforms.uMoveVel = motion.uMoveVel;
+    shader.uniforms.uSwayAmp = motion.uSwayAmp;
+    shader.uniforms.uTurnVel = motion.uTurnVel;
+    shader.uniforms.uBlink = motion.uBlink;
+    shader.uniforms.uRideFactor = motion.uRideFactor;
+
+    shader.uniforms.uBlinkMap = uBlinkMapRef;
+    shader.uniforms.uHasBlinkMap = uHasBlinkMapRef;
+    shader.uniforms.uSwayScale = uSwayScaleRef;
+    shader.uniforms.uSwayFreq = uSwayFreqRef;
+    shader.uniforms.uSparkleDensity = uSparkleDensityRef;
+    shader.uniforms.uIsDarkHair = uIsDarkHairRef;
+    shader.uniforms.uToonThreshold = uToonThresholdRef;
+    shader.uniforms.uToonSmooth = uToonSmoothRef;
+    shader.uniforms.uShadowTint = uShadowTintRef;
+    shader.uniforms.uShadowColor = uShadowTintRef;
+    shader.uniforms.uSheenCol = uSheenColRef;
+    shader.uniforms.uSheenStrength = uSheenStrengthRef;
+
+    const enableVertexSway = isHair || isSilk || isVelvet || isTulle;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        ${isSkin ? '#define USE_SMOOTH_NORMAL' : ''}
+        attribute vec3 aSmoothNormal;
+        attribute float aSwayWeight;
+        attribute float aStrandPhase;
+
+        uniform float uTime;
+        uniform float uWindStrength;
+        uniform vec3 uMoveVel;
+        uniform float uSwayAmp;
+        uniform float uTurnVel;
+        uniform float uRideFactor;
+        uniform float uSwayScale;
+        uniform float uSwayFreq;
+
+        varying vec3 vCharVertexColor;
+        varying vec3 vCharViewPos;
+        varying vec3 vCharViewNormal;
+        varying vec3 vCharWorldPos;
+        varying vec3 vCharWorldNormal;
+        varying vec2 vCharUv;
+        varying float vCharSway;
+        `
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        /* glsl */ `
+        #include <beginnormal_vertex>
+        #ifdef USE_SMOOTH_NORMAL
+          if (length(aSmoothNormal) > 0.01) {
+            float faceFrontMask = smoothstep(-0.1, 0.45, objectNormal.z);
+            objectNormal = normalize(mix(objectNormal, normalize(aSmoothNormal), 0.82 * faceFrontMask));
+          }
+        #endif
+        `
+      )
+      .replace(
+        '#include <morphtarget_vertex>',
+        /* glsl */ `
+        #include <morphtarget_vertex>
+        ${enableVertexSway ? getCharacterSwayGLSL(isHair) : ''}
         `
       )
       .replace(
         '#include <project_vertex>',
         /* glsl */ `
         #include <project_vertex>
+        vCharViewPos = mvPosition.xyz;
+        #if defined( USE_COLOR_ALPHA )
+          vCharVertexColor = color.rgb;
+        #elif defined( USE_COLOR )
+          vCharVertexColor = color.rgb;
+        #else
+          vCharVertexColor = vec3(1.0);
+        #endif
+
         vec4 charWp = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
           charWp = instanceMatrix * charWp;
@@ -275,19 +354,46 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
         uniform float uNightFactor;
         uniform vec3 uMoonDir;
         uniform vec3 uMoonColor;
+        uniform vec3 uToonLightDir;
+        uniform float uToonThreshold;
+        uniform float uToonSmooth;
         uniform float uBlink;
         uniform sampler2D uBlinkMap;
         uniform float uHasBlinkMap;
         uniform float uSparkleDensity;
+        uniform float uIsDarkHair;
         uniform vec3 uShadowTint;
         uniform vec3 uSheenCol;
         uniform float uSheenStrength;
 
+        varying vec3 vCharVertexColor;
+        varying vec3 vCharViewPos;
+        varying vec3 vCharViewNormal;
         varying vec3 vCharWorldPos;
         varying vec3 vCharWorldNormal;
-        varying vec3 vCharViewNormal;
         varying vec2 vCharUv;
         varying float vCharSway;
+
+        vec3 precompensateACESPastel(vec3 col) {
+          float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          float satBoost = mix(1.12, 1.18, smoothstep(0.18, 0.72, luma));
+          vec3 sat = max(mix(vec3(luma), col, satBoost), vec3(0.0));
+          float pinkRange = clamp((sat.r - sat.g) * 1.15, 0.0, 1.0) * smoothstep(0.22, 0.78, sat.r);
+          float isRose = smoothstep(sat.g * 0.55, sat.g * 1.05 + 0.02, sat.b);
+          sat.b += pinkRange * isRose * 0.055 * luma + pinkRange * 0.012;
+          sat.g = max(0.0, sat.g - pinkRange * isRose * 0.025 * luma);
+          return sat;
+        }
+
+        vec3 softClampCharLum(vec3 col, float knee, float maxLum, float strength) {
+          float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          if (lum > knee) {
+            float over = lum - knee;
+            float target = knee + over / (1.0 + over * strength);
+            col *= min(1.0, min(target, maxLum) / max(lum, 1e-4));
+          }
+          return col;
+        }
         `
       )
       .replace(
@@ -310,166 +416,162 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
             diffuseColor.rgb = mix(diffuseColor.rgb, blinkSample.rgb, eyeMask * blinkBlend);
           }
         }
+        vec3 rawFaceAlbedo = diffuseColor.rgb;
         ` : ''}
         `
       )
       .replace(
         '#include <opaque_fragment>',
         /* glsl */ `
-        vec3 charV = normalize(cameraPosition - vCharWorldPos);
-        vec3 charN = normalize(vCharWorldNormal);
-        if (!gl_FrontFacing) charN = -charN;
-        vec3 charMoonDir = normalize(uMoonDir);
+        vec3 viewN = normalize(vCharViewNormal);
+        if (!gl_FrontFacing) viewN = -viewN;
+        vec3 viewV = length(vCharViewPos) > 1e-5 ? normalize(-vCharViewPos) : vec3(0.0, 0.0, 1.0);
+
         float nightF = clamp(uNightFactor, 0.0, 1.0);
+        vec3 viewToonDir = normalize((viewMatrix * vec4(normalize(uToonLightDir), 0.0)).xyz);
+        vec3 portraitDir = normalize(vec3(0.28, 0.52, 0.80));
+        vec3 toonL = normalize(mix(portraitDir, viewToonDir, 0.65));
 
-        ${isSkin ? /* glsl */ `
-        // Iluminación retrato anime/RPG cálida y luminosa (normales ya suavizadas en vertex shader)
-        float hemiT = charN.y * 0.5 + 0.5;
-        vec3 portraitHemi = mix(vec3(0.94, 0.77, 0.76), vec3(0.97, 0.89, 0.93), hemiT);
-        vec3 portraitFill = diffuseColor.rgb * portraitHemi * mix(0.20, 0.38, nightF);
+        float ndl = dot(viewN, toonL);
+        float litBand = smoothstep(uToonThreshold - uToonSmooth, uToonThreshold + uToonSmooth, ndl);
 
-        float ndl = dot(charN, charMoonDir) * 0.5 + 0.5;
-        float shadowBand = 1.0 - smoothstep(0.28, 0.62, ndl);
-        vec3 warmSkinShadow = diffuseColor.rgb * mix(vec3(0.96, 0.75, 0.76), uShadowTint, 0.42);
-        outgoingLight = max(outgoingLight, portraitFill * 0.85);
-        outgoingLight = mix(outgoingLight, max(outgoingLight, warmSkinShadow * 0.56 + portraitFill * 0.48), shadowBand * 0.72);
-        outgoingLight += portraitFill * 0.32;
+        float aoLum = dot(vCharVertexColor, vec3(0.2126, 0.7152, 0.0722));
+        float backNdl = 1.0 - smoothstep(-0.20, -0.12, ndl);
+        float aoCavity = 1.0 - smoothstep(0.76, 0.90, aoLum);
+        float deepCrevice = clamp(max(backNdl * 0.78, aoCavity * 0.92), 0.0, 1.0) * (1.0 - litBand * 0.75);
+
+        vec3 baseAlbedo = diffuseColor.rgb;
+        float albedoLum = max(dot(baseAlbedo, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+        float directLum = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722));
+        float threeDirectFactor = clamp(directLum / albedoLum, 0.0, 1.15);
+
+        vec3 nightLitTint = mix(vec3(1.0), mix(vec3(0.96, 0.94, 1.0), uMoonColor, 0.45), 0.35 * nightF);
+        vec3 litColor = nightLitTint * (0.90 + 0.14 * min(threeDirectFactor, 1.0));
+
+        float rimEdge = smoothstep(0.68, 0.76, 1.0 - max(dot(viewN, viewV), 0.0));
+        float rimLit = smoothstep(-0.1, 0.3, ndl);
+        float animeRim = rimEdge * rimLit;
+
+        ${isToonPreset ? /* glsl */ `
+        vec3 midShadowCol = baseAlbedo * uShadowTint;
+        vec3 deepTint = pow(max(uShadowTint, vec3(0.02)), vec3(1.22)) * 0.84;
+        vec3 deepShadowCol = baseAlbedo * deepTint;
+        vec3 shadowZone = mix(midShadowCol, deepShadowCol, deepCrevice);
+        vec3 litZone = baseAlbedo * litColor;
 
         ${isFace ? /* glsl */ `
-        // Lift unlit controlado en región frontal/ocular (iris zafiro, pestañas y catchlights nítidos)
         float fDx = min(abs(vCharUv.x - ${eyeUL}), abs(vCharUv.x - ${eyeUR}));
         float fDy = abs(vCharUv.y - ${eyeV});
-        float irisWin = (1.0 - smoothstep(0.036, 0.072, fDx)) * (1.0 - smoothstep(0.030, 0.062, fDy));
-        outgoingLight += diffuseColor.rgb * irisWin * (1.0 - clamp(uBlink, 0.0, 1.0)) * mix(0.26, 0.30, nightF);
+        float eyeEllipDist = length(vec2(fDx / ${eyeHalfU}, fDy / ${eyeHalfV}));
+        float irisWin = 1.0 - smoothstep(0.76, 1.00, eyeEllipDist);
+        float eyeUnlitMask = irisWin * (1.0 - smoothstep(0.25, 0.65, uBlink));
+        litBand = mix(litBand, 1.0, eyeUnlitMask);
         ` : ''}
 
-        // Rim light lunar delicado en bordes
-        float skinFresnel = pow(1.0 - max(dot(charN, charV), 0.0), 3.4);
-        outgoingLight += skinFresnel * 0.22 * uSheenCol;
+        vec3 celOut = mix(shadowZone, litZone, litBand);
+        // Leve aporte controlado de iluminación directa Three.js para sombras proyectadas limpias sin look plástico
+        celOut += min(reflectedLight.directDiffuse, baseAlbedo * 0.22) * 0.26;
+        ` : ''}
 
-        // Soft-clamp estricto anti-bloom en piel (< 0.775)
-        float skinLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        if (skinLum > 0.56) {
-          float targetLum = 0.56 + (skinLum - 0.56) / (1.0 + (skinLum - 0.56) * 4.65);
-          outgoingLight *= min(1.0, min(targetLum, 0.775) / max(skinLum, 1e-4));
-        }
+        ${isSkin ? /* glsl */ `
+        // Rim light fino anime en bordes iluminados + precompensación pastel ACES
+        celOut += animeRim * uSheenCol * mix(0.14, 0.24, nightF);
+        outgoingLight = precompensateACESPastel(celOut);
+        outgoingLight = softClampCharLum(outgoingLight, 0.56, 0.774, 4.65);
+
+        ${isFace ? /* glsl */ `
+        // Zona ocular 100% unlit (cero sombra nocturna, cero AO), respetando parpadeo
+        vec3 unlitEyeColor = softClampCharLum(precompensateACESPastel(rawFaceAlbedo) * 1.04, 0.58, 0.784, 4.9);
+        outgoingLight = mix(outgoingLight, unlitEyeColor, eyeUnlitMask);
+        ` : ''}
         ` : ''}
 
         ${isEyes ? /* glsl */ `
-        outgoingLight += diffuseColor.rgb * mix(0.16, 0.28, nightF);
-        float eyeLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        if (eyeLum > 0.78) {
-          outgoingLight *= 0.78 / eyeLum;
-        }
+        outgoingLight = mix(outgoingLight, precompensateACESPastel(baseAlbedo) * 1.04, 0.88);
+        outgoingLight = softClampCharLum(outgoingLight, 0.58, 0.784, 5.0);
         ` : ''}
 
         ${isHair ? /* glsl */ `
-        // Lift nocturno cálido para rubio champagne y caoba cálida en castaño oscuro
-        float hairLiftAmt = mix(0.26, 0.40, nightF);
-        outgoingLight += diffuseColor.rgb * hairLiftAmt;
+        float darkHairF = max(uIsDarkHair, 1.0 - smoothstep(0.08, 0.24, albedoLum));
+        // Lift caoba/lavanda controlado en cabello oscuro para conservar lectura de mechones
+        vec3 darkHairLift = baseAlbedo * vec3(1.24, 0.98, 0.94) * 0.34 + vec3(0.018, 0.010, 0.014);
+        celOut = mix(celOut, max(celOut, darkHairLift), darkHairF * (0.35 + 0.30 * nightF));
 
-        float hairLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        float hairDarkMask = 1.0 - smoothstep(0.03, 0.34, hairLum);
-        vec3 mahoganyLift = diffuseColor.rgb * vec3(1.28, 0.96, 0.86) * 0.48 + vec3(0.038, 0.018, 0.012);
-        outgoingLight = mix(outgoingLight, max(outgoingLight, mahoganyLift), (0.28 + 0.34 * nightF) * hairDarkMask);
-
-        // Banda especular anisotrópica "Angel Ring" en espacio de vista + hebras finas
-        vec3 hairViewN = normalize(vCharViewNormal);
-        if (!gl_FrontFacing) hairViewN = -hairViewN;
-        vec3 hairViewT = normalize(vec3(0.0, 1.0, 0.0) - hairViewN * hairViewN.y + vec3(1e-4, 0.0, 0.0));
-        vec3 hairViewMoon = normalize((viewMatrix * vec4(charMoonDir, 0.0)).xyz);
-        vec3 hairViewH = normalize(hairViewMoon * 0.55 + vec3(0.0, 0.35, 0.85));
+        // Angel Ring de borde duro (smoothstep(0.58, 0.64, angelMask))
+        vec3 hairViewT = normalize(vec3(0.0, 1.0, 0.0) - viewN * viewN.y + vec3(1e-4, 0.0, 0.0));
+        vec3 hairViewH = normalize(toonL * 0.55 + vec3(0.0, 0.35, 0.85));
         float tDotH = dot(hairViewT, hairViewH);
-        float strandShift = (sin(vCharUv.x * 44.0) * 0.045 + cos(vCharUv.x * 18.0) * 0.03);
+        float strandShift = sin(vCharUv.x * 44.0) * 0.045 + cos(vCharUv.x * 18.0) * 0.03;
         float angelBand = exp(-pow((tDotH - 0.18 + strandShift) * 5.2, 2.0));
         float crownMask = smoothstep(0.08, 0.42, 1.0 - vCharUv.y) * smoothstep(0.0, 0.28, vCharUv.y);
         float strandNoise = 0.78 + 0.22 * sin(vCharUv.x * 74.0 + vCharUv.y * 5.0);
-        outgoingLight += angelBand * crownMask * strandNoise * mix(0.20, 0.30, nightF) * uSheenCol * (0.45 + 0.55 * diffuseColor.rgb);
+        float angelMask = angelBand * crownMask * strandNoise;
+        float angelRing = smoothstep(0.58, 0.64, angelMask) * (0.35 + 0.65 * litBand);
 
-        // Rim dorado-lunar suave
-        float hairRim = pow(1.0 - max(dot(charN, charV), 0.0), 2.8);
-        vec3 goldenLunarRim = mix(vec3(1.0, 0.90, 0.70), uSheenCol, 0.5);
-        outgoingLight += hairRim * (0.18 + 0.24 * nightF) * goldenLunarRim * (0.40 + 0.60 * diffuseColor.rgb);
+        vec3 angelCol = mix(vec3(1.0, 0.93, 0.76), vec3(0.76, 0.70, 0.90), darkHairF);
+        celOut += angelRing * angelCol * mix(0.24, 0.34, nightF) * (0.50 + 0.50 * baseAlbedo);
 
-        // Soft-clamp estricto anti-bloom en cabello (< 0.78)
-        float finalHairLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        if (finalHairLum > 0.58) {
-          float targetHairLum = 0.58 + (finalHairLum - 0.58) / (1.0 + (finalHairLum - 0.58) * 5.0);
-          outgoingLight *= min(1.0, min(targetHairLum, 0.78) / max(finalHairLum, 1e-4));
-        }
+        // Rim light fino anime en bordes iluminados
+        celOut += animeRim * uSheenCol * mix(0.20, 0.34, nightF);
+
+        outgoingLight = precompensateACESPastel(celOut);
+        outgoingLight = softClampCharLum(outgoingLight, 0.58, 0.784, 5.0);
         ` : ''}
 
         ${(isSilk || isVelvet) ? /* glsl */ `
-        // Sheen satinado/terciopelo en pliegues + fill nocturno para rosas pastel y azul medianoche saturado
-        float clothNdotV = max(dot(charN, charV), 0.0);
-        float sheenPower = ${isVelvet ? '2.2' : '2.8'};
-        float clothFresnel = pow(1.0 - clothNdotV, sheenPower);
-        float moonAlign = 0.45 + 0.55 * max(dot(charN, charMoonDir), 0.0);
-        outgoingLight += clothFresnel * moonAlign * uSheenStrength * (0.35 + 0.65 * nightF) * mix(diffuseColor.rgb, uSheenCol, 0.48);
+        ${isVelvet ? /* glsl */ `
+        // Preserva volumen sutil en terciopelo azul medianoche/oscuro sin ensuciar
+        float velvetDarkF = 1.0 - smoothstep(0.03, 0.24, albedoLum);
+        celOut += baseAlbedo * uShadowTint * (0.14 + 0.14 * nightF) * velvetDarkF;
+        ` : ''}
 
-        float cLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        float cDarkMask = 1.0 - smoothstep(0.02, 0.42, cLum);
-        vec3 clothFillBase = ${isVelvet
-          ? 'max(diffuseColor.rgb * 0.42, diffuseColor.rgb * 0.30 + uSheenCol * 0.045)'
-          : 'diffuseColor.rgb * 0.34'};
-        outgoingLight += clothFillBase * mix(0.32, 1.0, nightF) * (0.45 + 0.55 * cDarkMask);
-        outgoingLight = mix(outgoingLight, max(outgoingLight, diffuseColor.rgb * mix(vec3(0.85), uShadowTint, 0.35) * 0.52), 0.28 * nightF * cDarkMask);
+        // Rim light fino anime + sheen controlado en bordes iluminados
+        celOut += animeRim * mix(baseAlbedo, uSheenCol, 0.65) * (0.20 + uSheenStrength * 0.55) * mix(0.65, 1.0, nightF);
 
-        // Soft-clamp estricto anti-bloom en telas (< 0.79)
-        float finalClothLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        if (finalClothLum > 0.60) {
-          float targetClothLum = 0.60 + (finalClothLum - 0.60) / (1.0 + (finalClothLum - 0.60) * 5.26);
-          outgoingLight *= min(1.0, min(targetClothLum, 0.79) / max(finalClothLum, 1e-4));
-        }
+        outgoingLight = precompensateACESPastel(celOut);
+        outgoingLight = softClampCharLum(outgoingLight, 0.58, 0.784, 5.1);
         ` : ''}
 
         ${isTulle ? /* glsl */ `
-        // Tul estelar: transparencia Fresnel limpia (0.14 centro -> 0.42 silueta) + micro-destellos finos
-        float tNdotV = max(dot(charN, charV), 0.0);
+        // Tul estelar: transparencia Fresnel limpia + cel-shading suave + micro-destellos duros tipo estrella anime
+        float tNdotV = max(dot(viewN, viewV), 0.0);
         float tFresnel = pow(1.0 - tNdotV, 2.3);
         diffuseColor.a = mix(0.14, 0.42, tFresnel);
-        outgoingLight += (diffuseColor.rgb * 0.22 + tFresnel * uSheenCol * uSheenStrength * 0.75) * (0.35 + 0.65 * nightF);
+
+        vec3 tulleBase = mix(baseAlbedo * uShadowTint, baseAlbedo * litColor, litBand);
+        outgoingLight = tulleBase + animeRim * uSheenCol * uSheenStrength * mix(0.55, 0.85, nightF);
 
         vec2 cell = floor(vCharUv * vec2(120.0, 88.0) * uSparkleDensity);
         vec2 fCell = fract(vCharUv * vec2(120.0, 88.0) * uSparkleDensity) - 0.5;
         float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
         if (h > 0.945) {
-          float tw = 0.5 + 0.5 * sin(uTime * 3.4 + h * 40.0 + dot(charV, vec3(4.0, 3.0, 5.0)));
-          float starDot = exp(-dot(fCell, fCell) * 68.0);
-          float sparkle = starDot * tw * smoothstep(0.945, 0.995, h);
-          outgoingLight += vec3(1.0, 0.90, 0.98) * sparkle * (0.42 + 0.30 * nightF);
-          diffuseColor.a = max(diffuseColor.a, sparkle * 0.62);
+          float tw = 0.55 + 0.45 * sin(uTime * 3.4 + h * 40.0 + dot(viewV, vec3(4.0, 3.0, 5.0)));
+          vec2 af = abs(fCell);
+          float starCross = min(af.x, af.y) * 2.6 + max(af.x, af.y) * 0.55;
+          float starCore = length(fCell);
+          float starShape = 1.0 - smoothstep(0.10, 0.16, min(starCross, starCore * 1.15));
+          float sparkle = starShape * tw * smoothstep(0.945, 0.992, h);
+          outgoingLight += vec3(1.0, 0.92, 0.98) * sparkle * (0.42 + 0.28 * nightF);
+          diffuseColor.a = max(diffuseColor.a, sparkle * 0.72);
         }
 
-        float finalTulleLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        if (finalTulleLum > 0.79) {
-          outgoingLight *= 0.79 / finalTulleLum;
-        }
+        outgoingLight = softClampCharLum(outgoingLight, 0.58, 0.784, 5.0);
         ` : ''}
 
         ${isGold ? /* glsl */ `
-        float goldNdotV = max(dot(charN, charV), 0.0);
-        float goldFresnel = pow(1.0 - goldNdotV, 2.6);
-        float goldLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        float goldDarkMask = 1.0 - smoothstep(0.04, 0.38, goldLum);
-        vec3 satinGoldShadow = max(diffuseColor.rgb * vec3(0.68, 0.54, 0.32), vec3(0.18, 0.13, 0.06));
-        outgoingLight = mix(outgoingLight, max(outgoingLight, satinGoldShadow), (0.35 + 0.35 * nightF) * goldDarkMask);
-        outgoingLight += goldFresnel * vec3(1.0, 0.88, 0.64) * (0.16 + 0.18 * nightF);
+        vec3 H = normalize(toonL + viewV);
+        float goldSpec = smoothstep(0.86, 0.90, pow(max(dot(viewN, H), 0.0), 28.0));
+        celOut += reflectedLight.indirectSpecular * 0.35;
+        celOut += goldSpec * vec3(1.0, 0.94, 0.74) * 0.58;
+        celOut += animeRim * vec3(1.0, 0.88, 0.62) * mix(0.16, 0.26, nightF);
 
-        float finalGoldLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        if (finalGoldLum > 0.78) {
-          outgoingLight *= 0.78 / finalGoldLum;
-        }
+        outgoingLight = softClampCharLum(celOut, 0.72, 0.95, 4.5);
         ` : ''}
 
         ${isGem ? /* glsl */ `
-        float gemFresnel = pow(1.0 - max(dot(charN, charV), 0.0), 2.2);
+        float gemFresnel = pow(1.0 - max(dot(viewN, viewV), 0.0), 2.2);
         outgoingLight += gemFresnel * uSheenCol * (0.30 + 0.36 * nightF);
-        float gemLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        if (gemLum > 0.88) {
-          float targetGemLum = 0.88 + (gemLum - 0.88) / (1.0 + (gemLum - 0.88) * 5.0);
-          outgoingLight *= min(targetGemLum, 1.08) / gemLum;
-        }
+        outgoingLight = softClampCharLum(outgoingLight, 0.88, 1.08, 5.0);
         ` : ''}
 
         #include <opaque_fragment>

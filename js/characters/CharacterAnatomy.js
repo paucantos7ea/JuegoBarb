@@ -70,6 +70,8 @@ export const ANATOMY_METRICS = Object.freeze({
     neckTopY: 1.49,
     headY: 1.595,
     headRadius: 0.125,
+    headVisualScale: 1.10,
+    headVisualOffsetY: 0.0085,
     totalHeight: 1.735
   }),
   male: Object.freeze({
@@ -92,6 +94,8 @@ export const ANATOMY_METRICS = Object.freeze({
     neckTopY: 1.59,
     headY: 1.715,
     headRadius: 0.132,
+    headVisualScale: 1.07,
+    headVisualOffsetY: 0.006,
     totalHeight: 1.865
   })
 });
@@ -456,7 +460,37 @@ export function createLoftedLimb(rings, radialSegs = 16, options = {}) {
 }
 
 /**
- * Esculpe el torso anatómico estilizado (6.5–7 cabezas) con cuello/clavículas suaves,
+ * Perfiles de anillos de torso compartidos entre anatomía y alta costura.
+ * Cada anillo: [y, zOff, rx, rzFront, rzBack]
+ */
+export const MALE_TORSO_RINGS = Object.freeze([
+  Object.freeze([0.888, 0.000, 0.000, 0.000, 0.000]),
+  Object.freeze([0.898, -0.002, 0.118, 0.088, 0.096]),
+  Object.freeze([0.955, 0.002, 0.140, 0.098, 0.104]),
+  Object.freeze([1.040, 0.006, 0.132, 0.092, 0.094]),
+  Object.freeze([1.125, 0.008, 0.138, 0.098, 0.096]),
+  Object.freeze([1.235, 0.010, 0.166, 0.116, 0.102]),
+  Object.freeze([1.345, 0.006, 0.194, 0.118, 0.104]),
+  Object.freeze([1.418, -0.002, 0.178, 0.096, 0.090]),
+  Object.freeze([1.462, -0.006, 0.072, 0.064, 0.064]),
+  Object.freeze([1.475, -0.008, 0.000, 0.000, 0.000])
+]);
+
+export const FEMALE_TORSO_RINGS = Object.freeze([
+  Object.freeze([0.860, 0.000, 0.000, 0.000, 0.000]),
+  Object.freeze([0.874, -0.004, 0.112, 0.084, 0.096]),
+  Object.freeze([0.935, 0.000, 0.132, 0.092, 0.105]),
+  Object.freeze([1.035, 0.008, 0.082, 0.063, 0.066]),
+  Object.freeze([1.120, 0.012, 0.098, 0.077, 0.075]),
+  Object.freeze([1.215, 0.016, 0.130, 0.106, 0.084]),
+  Object.freeze([1.275, 0.010, 0.142, 0.094, 0.082]),
+  Object.freeze([1.335, 0.002, 0.144, 0.070, 0.068]),
+  Object.freeze([1.372, -0.004, 0.068, 0.056, 0.056]),
+  Object.freeze([1.392, -0.006, 0.000, 0.000, 0.000])
+]);
+
+/**
+ * Esculpe el torso anatómico estilizado (canon anime ~6.2–6.4 cabezas) con cuello/clavículas suaves,
  * cintura tipo corsé y pelvis equilibrada sin primitivas rígidas.
  * @param {'female'|'male'} archetype
  * @param {object} [options]
@@ -464,32 +498,7 @@ export function createLoftedLimb(rings, radialSegs = 16, options = {}) {
  */
 export function createSculptedTorso(archetype = 'female', options = {}) {
   const isMale = archetype === 'male';
-  // Anillos: [y, zOff, rx, rzFront, rzBack]
-  const rings = isMale
-    ? [
-        [0.888, 0.000, 0.000, 0.000, 0.000],
-        [0.898, -0.002, 0.118, 0.088, 0.096],
-        [0.955, 0.002, 0.140, 0.098, 0.104],
-        [1.040, 0.006, 0.132, 0.092, 0.094],
-        [1.125, 0.008, 0.138, 0.098, 0.096],
-        [1.235, 0.010, 0.166, 0.116, 0.102],
-        [1.345, 0.006, 0.194, 0.118, 0.104],
-        [1.418, -0.002, 0.178, 0.096, 0.090],
-        [1.462, -0.006, 0.072, 0.064, 0.064],
-        [1.475, -0.008, 0.000, 0.000, 0.000]
-      ]
-    : [
-        [0.860, 0.000, 0.000, 0.000, 0.000],
-        [0.874, -0.004, 0.112, 0.084, 0.096],
-        [0.935, 0.000, 0.132, 0.092, 0.105],
-        [1.035, 0.008, 0.092, 0.070, 0.074],
-        [1.120, 0.012, 0.106, 0.082, 0.080],
-        [1.215, 0.016, 0.130, 0.106, 0.084],
-        [1.275, 0.010, 0.142, 0.094, 0.082],
-        [1.335, 0.002, 0.152, 0.074, 0.072],
-        [1.372, -0.004, 0.068, 0.056, 0.056],
-        [1.392, -0.006, 0.000, 0.000, 0.000]
-      ];
+  const rings = isMale ? MALE_TORSO_RINGS : FEMALE_TORSO_RINGS;
 
   return createLoftedLimb(rings, 24, {
     resampleSteps: 22,
@@ -508,20 +517,20 @@ function createSculptedNeck(archetype = 'female') {
   const rings = isMale
     ? [
         [1.422, -0.006, 0.000, 0.000, 0.000],
-        [1.430, -0.006, 0.084, 0.070, 0.070],
-        [1.480, -0.004, 0.062, 0.058, 0.058],
-        [1.535, -0.001, 0.052, 0.051, 0.051],
-        [1.610, 0.003, 0.051, 0.050, 0.050],
-        [1.665, 0.005, 0.052, 0.051, 0.051],
+        [1.430, -0.006, 0.074, 0.062, 0.062],
+        [1.480, -0.004, 0.055, 0.051, 0.051],
+        [1.535, -0.001, 0.046, 0.045, 0.045],
+        [1.610, 0.003, 0.045, 0.044, 0.044],
+        [1.665, 0.005, 0.046, 0.045, 0.045],
         [1.678, 0.006, 0.000, 0.000, 0.000]
       ]
     : [
         [1.332, -0.006, 0.000, 0.000, 0.000],
-        [1.340, -0.006, 0.072, 0.060, 0.060],
-        [1.385, -0.005, 0.052, 0.046, 0.048],
-        [1.425, -0.002, 0.039, 0.039, 0.040],
-        [1.495, 0.001, 0.038, 0.038, 0.038],
-        [1.560, 0.004, 0.040, 0.040, 0.040],
+        [1.340, -0.006, 0.063, 0.053, 0.053],
+        [1.385, -0.005, 0.046, 0.041, 0.042],
+        [1.425, -0.002, 0.034, 0.034, 0.035],
+        [1.495, 0.001, 0.034, 0.034, 0.034],
+        [1.560, 0.004, 0.035, 0.035, 0.035],
         [1.572, 0.005, 0.000, 0.000, 0.000]
       ];
   return createLoftedLimb(rings, 16, {
@@ -538,7 +547,7 @@ function createSculptedNeck(archetype = 'female') {
  * @returns {THREE.BufferGeometry}
  */
 export function createSculptedHand(side = 1, archetype = 'female') {
-  const s = archetype === 'male' ? 1.12 : 1.0;
+  const s = archetype === 'male' ? 1.02 : 0.88;
 
   // Palma grácil afinada desde muñeca hacia nudillos
   const palm = createLoftedLimb([
@@ -620,21 +629,22 @@ export function createSculptedFoot(archetype = 'female', style = 'heel') {
 
     merged = mergeAnatomyGeometries([bootUpper, heel, toeCap]);
   } else {
-    // Zapatilla real de salón para damas: horma delicada, punta almendrada y tacón bajo grácil
+    // Zapatilla real de salón para damas: horma delicada (0.90 en X/Z), punta almendrada y tacón bajo grácil
+    const xzScale = 0.90;
     const vamp = createLoftedLimb([
-      [0.004, 0.012, 0.000, 0.000, 0.000],
-      [-0.006, 0.020, 0.033, 0.052, 0.042],
-      [-0.026, 0.038, 0.035, 0.082, 0.046],
-      [-0.042, 0.045, 0.033, 0.088, 0.044],
-      [soleY + 0.004, 0.046, 0.028, 0.082, 0.040],
-      [soleY, 0.046, 0.000, 0.000, 0.000]
+      [0.004, 0.012 * xzScale, 0.000, 0.000, 0.000],
+      [-0.006, 0.020 * xzScale, 0.033 * xzScale, 0.052 * xzScale, 0.042 * xzScale],
+      [-0.026, 0.038 * xzScale, 0.035 * xzScale, 0.082 * xzScale, 0.046 * xzScale],
+      [-0.042, 0.045 * xzScale, 0.033 * xzScale, 0.088 * xzScale, 0.044 * xzScale],
+      [soleY + 0.004, 0.046 * xzScale, 0.028 * xzScale, 0.082 * xzScale, 0.040 * xzScale],
+      [soleY, 0.046 * xzScale, 0.000, 0.000, 0.000]
     ], 16, { resampleSteps: 10 });
 
     const heel = createLoftedLimb([
-      [-0.018, -0.028, 0.000, 0.000, 0.000],
-      [-0.025, -0.028, 0.016, 0.016, 0.016],
-      [soleY + 0.003, -0.030, 0.012, 0.012, 0.012],
-      [soleY, -0.030, 0.000, 0.000, 0.000]
+      [-0.018, -0.028 * xzScale, 0.000, 0.000, 0.000],
+      [-0.025, -0.028 * xzScale, 0.016 * xzScale, 0.016 * xzScale, 0.016 * xzScale],
+      [soleY + 0.003, -0.030 * xzScale, 0.012 * xzScale, 0.012 * xzScale, 0.012 * xzScale],
+      [soleY, -0.030 * xzScale, 0.000, 0.000, 0.000]
     ], 10, { resampleSteps: 6 });
 
     merged = mergeAnatomyGeometries([vamp, heel]);
@@ -943,11 +953,15 @@ export function buildStylizedSkeleton(archetype = 'female', options = {}) {
   // Cabeza, cabello y corona (headGroup se añade a spineInner en CharacterRig)
   const head = new THREE.Group();
   head.position.set(0, metrics.headY, 0);
+  const headVisual = new THREE.Group();
+  headVisual.position.set(0, metrics.headVisualOffsetY, 0);
+  headVisual.scale.setScalar(metrics.headVisualScale);
+  head.add(headVisual);
   const hairRoot = new THREE.Group();
-  head.add(hairRoot);
+  headVisual.add(hairRoot);
   const crownAnchor = new THREE.Group();
   crownAnchor.position.set(0, metrics.headRadius * 1.05, 0);
-  head.add(crownAnchor);
+  headVisual.add(crownAnchor);
 
   return {
     pivots: {
@@ -959,6 +973,7 @@ export function buildStylizedSkeleton(archetype = 'female', options = {}) {
       chest,
       neck,
       head,
+      headVisual,
       hairRoot,
       crownAnchor,
       skirtPivot,

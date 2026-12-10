@@ -1424,7 +1424,7 @@ export class CasinoDomeBuilder {
         color: 0xffdff2,
         map: crystalTex,
         emissive: 0xff8ec8,
-        emissiveIntensity: 0.24,
+        emissiveIntensity: 0.30,
         transparent: true,
         opacity: 0.28,
         roughness: 0.16,
@@ -1433,8 +1433,8 @@ export class CasinoDomeBuilder {
         depthWrite: false
       }, {
         warmWindow: true,
-        windowGlowStrength: 0.72,
-        windowCoreColor: 0xffc87a,
+        windowGlowStrength: 0.92,
+        windowCoreColor: 0xffd88c,
         windowEdgeColor: 0xff7cc4,
         rimStrength: 0.42,
         rimTint: 0xffd8f0,
@@ -1449,7 +1449,7 @@ export class CasinoDomeBuilder {
         color: 0xfff0dc,
         map: crystalTex,
         emissive: 0xffc688,
-        emissiveIntensity: 0.22,
+        emissiveIntensity: 0.28,
         transparent: true,
         opacity: 0.25,
         roughness: 0.15,
@@ -1458,8 +1458,8 @@ export class CasinoDomeBuilder {
         depthWrite: false
       }, {
         warmWindow: true,
-        windowGlowStrength: 0.72,
-        windowCoreColor: 0xffc87a,
+        windowGlowStrength: 0.92,
+        windowCoreColor: 0xffd88c,
         windowEdgeColor: 0xff7cc4,
         rimStrength: 0.42,
         rimTint: 0xffd8f0,

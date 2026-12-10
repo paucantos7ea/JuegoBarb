@@ -66,6 +66,7 @@ export class WardrobeCamera {
     this.#targetYaw = this.#framingAngle;
     this.#state = 'active';
     this.#exitElapsed = 0;
+    this.#player?.getRig?.()?.setStickerOutlineEnabled?.(true);
   }
 
   /** Inicia la transición suave de regreso a la cámara en tercera persona. */
@@ -73,6 +74,7 @@ export class WardrobeCamera {
     if (this.#state === 'inactive') return;
     this.#state = 'exiting';
     this.#exitElapsed = 0;
+    this.#player?.getRig?.()?.setStickerOutlineEnabled?.(false);
     this.#player?.setFacingYaw?.(this.#currentYaw);
   }
 
@@ -188,6 +190,7 @@ export class WardrobeCamera {
   }
 
   dispose() {
+    this.#player?.getRig?.()?.setStickerOutlineEnabled?.(false);
     this.#state = 'inactive';
   }
 }

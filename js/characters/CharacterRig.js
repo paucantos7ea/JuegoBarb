@@ -15,6 +15,7 @@ import {
   buildCourtOutfit
 } from './CharacterCouture.js';
 import { createCharacterMaterial, createMotionUniforms } from './CharacterShader.js';
+import { attachOutlinesToRig, deriveOutlineColor, OUTLINE_PALETTE } from './CharacterOutline.js';
 import { CharacterMotion } from './CharacterMotion.js';
 import { buildRidingMorphs, RIDE_MORPH } from './RidingDrape.js';
 import { RIDER_POSE } from '../world/HorseAnatomy.js';
@@ -27,6 +28,7 @@ const _tmpQuat = new THREE.Quaternion();
 const _oneVec = new THREE.Vector3(1, 1, 1);
 const _normalMatrix = new THREE.Matrix3();
 const _tmpNormal = new THREE.Vector3();
+const _tmpColor = new THREE.Color();
 
 const COURT_STYLE_MAP = Object.freeze({
   princess_light: 'ballgown',
@@ -60,6 +62,7 @@ export class CharacterRig {
   #root = null;
   #bodyGroup = null;
   #headGroup = null;
+  #headVisual = null;
   #hairGroup = null;
   #outfitGroup = null;
   #leftShoulder = null;
@@ -99,12 +102,17 @@ export class CharacterRig {
   #rideMorphsReady = false;
   #ridingRequested = false;
 
+  #outlineHandle = null;
+  #outlineEnabled = true;
+  #stickerEnabled = false;
+
   #appearance = CatalogData.getDefaultAppearance('aurora');
   #courtMeta = {
     courtPalette: null,
     courtSilhouette: null,
     hairStyleOverride: null,
-    heightScale: 1.0
+    heightScale: 1.0,
+    highRes: null
   };
 
   constructor(initialAppearance = null) {
@@ -123,6 +131,7 @@ export class CharacterRig {
       if (initialAppearance.courtSilhouette) this.#courtMeta.courtSilhouette = initialAppearance.courtSilhouette;
       if (initialAppearance.hairStyleOverride) this.#courtMeta.hairStyleOverride = initialAppearance.hairStyleOverride;
       if (typeof initialAppearance.heightScale === 'number') this.#courtMeta.heightScale = initialAppearance.heightScale;
+      if (initialAppearance.highRes !== undefined) this.#courtMeta.highRes = initialAppearance.highRes;
     }
   }
 
@@ -166,11 +175,12 @@ export class CharacterRig {
 
     // Cabeza estilizada anime/RPG 3D con aSmoothNormal y atlas 1024x1024
     this.#headGroup = p.head;
+    this.#headVisual = p.headVisual || p.head;
     const headGeo = this.#track(createStylizedHeadGeometry(this.#isMale ? 'male' : 'female'));
     const headMesh = new THREE.Mesh(headGeo, this.#materials.face);
     headMesh.castShadow = true;
     headMesh.receiveShadow = true;
-    this.#headGroup.add(headMesh);
+    this.#headVisual.add(headMesh);
     this.#spineInner.add(this.#headGroup);
 
     this.#hairGroup = p.hairRoot;
@@ -267,6 +277,7 @@ export class CharacterRig {
       !mesh.geometry ||
       !mesh.material ||
       mesh.userData?.isEye ||
+      mesh.userData?.isOutline ||
       mesh.userData?.noMerge ||
       (mesh.morphTargetInfluences && mesh.morphTargetInfluences.length > 0);
 
@@ -309,10 +320,13 @@ export class CharacterRig {
         let renderOrder = 0;
         let hasColor = false;
         let hasSmooth = false;
+        let hasOutlineNormal = false;
         let hasSway = false;
         let hasPhase = false;
         let preservedSkirtPart = false;
         let preservedRideBias = 0;
+        let preservedOutlinePreset = null;
+        let preservedOutlineColor = null;
 
         for (const mesh of meshes) {
           mesh.updateMatrix();
@@ -332,6 +346,7 @@ export class CharacterRig {
           const uvAttr = g.attributes.uv;
           const colorAttr = g.attributes.color;
           const smoothAttr = g.attributes.aSmoothNormal;
+          const outlineNormAttr = g.attributes.aOutlineNormal;
           const swayAttr = g.attributes.aSwayWeight;
           const phaseAttr = g.attributes.aStrandPhase;
 
@@ -341,11 +356,15 @@ export class CharacterRig {
           const colorArr = colorAttr ? colorAttr.array : null;
           const colorItemSize = colorAttr ? colorAttr.itemSize : 3;
           const smoothArr = smoothAttr ? smoothAttr.array : null;
+          const outlineNormArr = outlineNormAttr ? outlineNormAttr.array : null;
           const swayArr = swayAttr ? swayAttr.array : null;
           const phaseArr = phaseAttr ? phaseAttr.array : null;
 
-          if (smoothArr) {
+          if (smoothArr || outlineNormArr) {
             _normalMatrix.getNormalMatrix(mesh.matrix);
+          }
+
+          if (smoothArr) {
             for (let v = 0; v < count; v++) {
               const off = v * 3;
               _tmpNormal.set(smoothArr[off], smoothArr[off + 1], smoothArr[off + 2]).applyMatrix3(_normalMatrix);
@@ -356,12 +375,26 @@ export class CharacterRig {
             }
           }
 
+          if (outlineNormArr) {
+            for (let v = 0; v < count; v++) {
+              const off = v * 3;
+              _tmpNormal.set(outlineNormArr[off], outlineNormArr[off + 1], outlineNormArr[off + 2]).applyMatrix3(_normalMatrix);
+              if (_tmpNormal.lengthSq() > 1e-10) _tmpNormal.normalize();
+              outlineNormArr[off] = _tmpNormal.x;
+              outlineNormArr[off + 1] = _tmpNormal.y;
+              outlineNormArr[off + 2] = _tmpNormal.z;
+            }
+          }
+
           if (colorArr) hasColor = true;
           if (smoothArr) hasSmooth = true;
+          if (outlineNormArr) hasOutlineNormal = true;
           if (swayArr) hasSway = true;
           if (phaseArr) hasPhase = true;
           if (mesh.userData?.skirtPart) preservedSkirtPart = true;
           if (typeof mesh.userData?.rideBias === 'number') preservedRideBias = mesh.userData.rideBias;
+          if (!preservedOutlinePreset && mesh.userData?.outlinePreset) preservedOutlinePreset = mesh.userData.outlinePreset;
+          if (preservedOutlineColor === null && mesh.userData?.outlineColor != null) preservedOutlineColor = mesh.userData.outlineColor;
 
           if (mesh.matrix.determinant() < 0) {
             for (let v = 0; v + 2 < count; v += 3) {
@@ -372,6 +405,9 @@ export class CharacterRig {
                 const tn = normArr[i1 + k]; normArr[i1 + k] = normArr[i2 + k]; normArr[i2 + k] = tn;
                 if (smoothArr) {
                   const ts = smoothArr[i1 + k]; smoothArr[i1 + k] = smoothArr[i2 + k]; smoothArr[i2 + k] = ts;
+                }
+                if (outlineNormArr) {
+                  const to = outlineNormArr[i1 + k]; outlineNormArr[i1 + k] = outlineNormArr[i2 + k]; outlineNormArr[i2 + k] = to;
                 }
               }
               if (uvArr) {
@@ -401,7 +437,7 @@ export class CharacterRig {
           receiveShadow = receiveShadow || mesh.receiveShadow;
           if (mesh.renderOrder > renderOrder) renderOrder = mesh.renderOrder;
           totalVerts += count;
-          pieces.push({ g, count, posArr, normArr, uvArr, colorArr, colorItemSize, smoothArr, swayArr, phaseArr });
+          pieces.push({ g, count, posArr, normArr, uvArr, colorArr, colorItemSize, smoothArr, outlineNormArr, swayArr, phaseArr });
         }
 
         if (pieces.length === 0) continue;
@@ -411,6 +447,7 @@ export class CharacterRig {
         const uvs = new Float32Array(totalVerts * 2);
         const colors = hasColor ? new Float32Array(totalVerts * 3) : null;
         const smooths = hasSmooth ? new Float32Array(totalVerts * 3) : null;
+        const outlineNormals = hasOutlineNormal ? new Float32Array(totalVerts * 3) : null;
         const sways = hasSway ? new Float32Array(totalVerts) : null;
         const phases = hasPhase ? new Float32Array(totalVerts) : null;
 
@@ -436,6 +473,11 @@ export class CharacterRig {
             if (p.smoothArr) smooths.set(p.smoothArr.subarray(0, p.count * 3), vOffset * 3);
             else smooths.set(p.normArr.subarray(0, p.count * 3), vOffset * 3);
           }
+          if (outlineNormals) {
+            if (p.outlineNormArr) outlineNormals.set(p.outlineNormArr.subarray(0, p.count * 3), vOffset * 3);
+            else if (p.smoothArr) outlineNormals.set(p.smoothArr.subarray(0, p.count * 3), vOffset * 3);
+            else outlineNormals.set(p.normArr.subarray(0, p.count * 3), vOffset * 3);
+          }
           if (sways && p.swayArr) sways.set(p.swayArr.subarray(0, p.count), vOffset);
           if (phases && p.phaseArr) phases.set(p.phaseArr.subarray(0, p.count), vOffset);
 
@@ -449,6 +491,7 @@ export class CharacterRig {
         merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
         if (colors) merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
         if (smooths) merged.setAttribute('aSmoothNormal', new THREE.BufferAttribute(smooths, 3));
+        if (outlineNormals) merged.setAttribute('aOutlineNormal', new THREE.BufferAttribute(outlineNormals, 3));
         if (sways) merged.setAttribute('aSwayWeight', new THREE.BufferAttribute(sways, 1));
         if (phases) merged.setAttribute('aStrandPhase', new THREE.BufferAttribute(phases, 1));
         initCharacterVertexAttributes(merged);
@@ -463,6 +506,8 @@ export class CharacterRig {
         mergedMesh.renderOrder = renderOrder;
         if (preservedSkirtPart) mergedMesh.userData.skirtPart = true;
         if (preservedRideBias !== 0) mergedMesh.userData.rideBias = preservedRideBias;
+        if (preservedOutlinePreset) mergedMesh.userData.outlinePreset = preservedOutlinePreset;
+        if (preservedOutlineColor !== null) mergedMesh.userData.outlineColor = preservedOutlineColor;
         group.add(mergedMesh);
 
         for (const mesh of meshes) {
@@ -565,45 +610,79 @@ export class CharacterRig {
     if (config.courtPalette !== undefined) this.#courtMeta.courtPalette = config.courtPalette;
     if (config.courtSilhouette !== undefined) this.#courtMeta.courtSilhouette = config.courtSilhouette;
     if (config.hairStyleOverride !== undefined) this.#courtMeta.hairStyleOverride = config.hairStyleOverride;
+    if (config.highRes !== undefined) this.#courtMeta.highRes = config.highRes;
     if (typeof config.heightScale === 'number' && this.#root) {
       this.#courtMeta.heightScale = config.heightScale;
       this.#root.scale.setScalar(config.heightScale);
     }
 
+    const useHighRes = this.#courtMeta.highRes !== null
+      ? Boolean(this.#courtMeta.highRes)
+      : (!this.#courtMeta.courtPalette && !this.#courtMeta.courtSilhouette);
+
     const baseOutfit = CatalogData.getOutfit(ap.outfitId);
     const paletteOverride = typeof this.#courtMeta.courtPalette === 'string'
       ? COURT_PALETTES[this.#courtMeta.courtPalette]
       : this.#courtMeta.courtPalette;
-    const outfit = paletteOverride
-      ? {
-          ...baseOutfit,
-          primary: paletteOverride.primary,
-          secondary: paletteOverride.secondary,
-          accent: paletteOverride.accent,
-          deep: paletteOverride.deep,
-          tulle: paletteOverride.tulle,
-          style: this.#courtMeta.courtSilhouette || baseOutfit.style
-        }
-      : {
-          ...baseOutfit,
-          style: this.#courtMeta.courtSilhouette || baseOutfit.style
-        };
+    let outfit;
+    if (paletteOverride) {
+      outfit = {
+        ...baseOutfit,
+        primary: paletteOverride.primary,
+        secondary: paletteOverride.secondary,
+        accent: paletteOverride.accent,
+        deep: paletteOverride.deep,
+        tulle: paletteOverride.tulle,
+        outlineColor: paletteOverride.outlineColor,
+        style: this.#courtMeta.courtSilhouette || baseOutfit.style
+      };
+    } else if (baseOutfit.id === 'gala_rosa') {
+      outfit = {
+        ...baseOutfit,
+        primary: 0xff8fc4,
+        secondary: 0xfff7fa,
+        accent: 0xf2c968,
+        deep: 0xd95898,
+        style: this.#courtMeta.courtSilhouette || baseOutfit.style
+      };
+    } else if (baseOutfit.id === 'principe_gala') {
+      outfit = {
+        ...baseOutfit,
+        primary: 0x19306e,
+        secondary: 0xf7f3ed,
+        accent: 0xf0c45c,
+        deep: 0x10204d,
+        style: this.#courtMeta.courtSilhouette || baseOutfit.style
+      };
+    } else {
+      outfit = {
+        ...baseOutfit,
+        style: this.#courtMeta.courtSilhouette || baseOutfit.style
+      };
+    }
 
     const skin = CatalogData.getSkinTone(ap.skinId);
     const hairColor = CatalogData.getHairColor(ap.hairColorId);
     const eye = CatalogData.getEyeColor(ap.eyeColorId);
     const m = this.#materials;
 
+    _tmpColor.setHex(hairColor.hex);
+    const hairLum = 0.2126 * _tmpColor.r + 0.7152 * _tmpColor.g + 0.0722 * _tmpColor.b;
+    const isDarkHair = hairLum < 0.25;
+
     this.#outfitStyle = outfit.style;
     m.skin.color.setHex(skin.hex);
     m.hair.color.setHex(hairColor.hex);
+    m.hair.userData.uShadowColor?.value.setHex(isDarkHair ? 0x94758f : 0xc99e70);
+    if (m.hair.userData.uIsDarkHair) m.hair.userData.uIsDarkHair.value = isDarkHair ? 1.0 : 0.0;
 
-    // Atlas facial cacheado 1024x1024 + blinkMap 512x512
+    // Atlas facial cacheado 1024x1024 (o 2048x2048 highRes) + blinkMap 512x512
     const faceTex = createFaceTextureSet({
       skin,
       eye,
       hairColor,
-      archetype: this.#isMale ? 'male' : 'female'
+      archetype: this.#isMale ? 'male' : 'female',
+      highRes: useHighRes
     });
     m.face.map = faceTex.openMap;
     m.face.color.setHex(0xffffff);
@@ -672,12 +751,33 @@ export class CharacterRig {
     m.roseGold.color.setHex(outfit.accent || 0xefc074);
     m.crystal.emissive.setHex(eye.iris || 0xe684c8);
 
+    const clothShadowDefault = this.#isMale ? 0x7380c7 : 0xc28fb8;
+    const clothShadowHex = paletteOverride?.shadowTint ?? clothShadowDefault;
+    m.primary.userData.uShadowColor?.value.setHex(clothShadowHex);
+    m.bodice.userData.uShadowColor?.value.setHex(clothShadowHex);
+    m.peplum.userData.uShadowColor?.value.setHex(paletteOverride?.shadowTint ?? 0xc28fb8);
+
+    const hairOutlineHex = isDarkHair
+      ? OUTLINE_PALETTE.hairDark
+      : deriveOutlineColor(hairColor.brow ?? hairColor.hex, 'hair', _tmpColor).getHex();
+    const clothOutlineHex = paletteOverride?.outlineColor
+      ?? (this.#isMale ? OUTLINE_PALETTE.velvet : OUTLINE_PALETTE.silk);
+    m.hair.userData.outlineColor = hairOutlineHex;
+    m.primary.userData.outlineColor = clothOutlineHex;
+    m.bodice.userData.outlineColor = clothOutlineHex;
+
+    this.#outlineHandle?.dispose();
+    this.#outlineHandle = null;
     this.#disposeDynamicNodes();
 
     // Asignación de materiales en torso y extremidades según silueta
     if (this.#isMale) {
       this.#torso.material = m.bodice;
-      for (const am of this.#armMeshes) am.material = m.bodice;
+      this.#torso.userData.outlineColor = clothOutlineHex;
+      for (const am of this.#armMeshes) {
+        am.material = m.bodice;
+        am.userData.outlineColor = clothOutlineHex;
+      }
       for (const th of this.#thighMeshes) th.material = m.trouser;
       for (const sh of this.#shinMeshes) sh.material = m.dark;
       for (const so of this.#shoeMeshes) so.material = m.dark;
@@ -697,7 +797,13 @@ export class CharacterRig {
       const tallBoots = longSleeves;
       const ridingBreeches = resolvedStyle === 'riding';
       this.#torso.material = longSleeves ? m.bodice : m.skin;
-      for (const am of this.#armMeshes) am.material = longSleeves ? m.bodice : m.skin;
+      if (longSleeves) this.#torso.userData.outlineColor = clothOutlineHex;
+      else delete this.#torso.userData.outlineColor;
+      for (const am of this.#armMeshes) {
+        am.material = longSleeves ? m.bodice : m.skin;
+        if (longSleeves) am.userData.outlineColor = clothOutlineHex;
+        else delete am.userData.outlineColor;
+      }
       for (const th of this.#thighMeshes) th.material = ridingBreeches ? m.secondary : m.skin;
       for (const sh of this.#shinMeshes) sh.material = tallBoots ? m.dark : m.skin;
       for (const so of this.#shoeMeshes) so.material = tallBoots ? m.dark : m.slipper;
@@ -746,6 +852,16 @@ export class CharacterRig {
     this.#moveMeshes(this.#hairGroup, this.#hairSwingInner, (mesh) => this.#isLongHair(mesh));
     this.#mergeDynamicGroup(this.#hairGroup);
     this.#mergeDynamicGroup(this.#hairSwingInner);
+    for (const c of this.#hairGroup.children) {
+      if (c.isMesh && !c.userData?.noOutline && !c.userData?.isOutline) {
+        c.userData.outlineColor = hairOutlineHex;
+      }
+    }
+    for (const c of this.#hairSwingInner.children) {
+      if (c.isMesh && !c.userData?.noOutline && !c.userData?.isOutline) {
+        c.userData.outlineColor = hairOutlineHex;
+      }
+    }
 
     this.#motion?.setBaseArmZ(this.#getBaseArmZ());
 
@@ -760,6 +876,17 @@ export class CharacterRig {
     }
 
     ensureVertexColors(this.#root, SOFT_WARM_AO);
+
+    this.#outlineHandle = attachOutlinesToRig(this.#root, {
+      motionUniforms: this.#motionUniforms,
+      createSticker: useHighRes || !this.#courtMeta.courtPalette,
+      defaultOutlineVisible: this.#outlineEnabled,
+      defaultStickerVisible: this.#stickerEnabled,
+      isDarkHair
+    });
+    if (this.#ridingRequested) {
+      this.#outlineHandle?.syncMorphTargets();
+    }
   }
 
   getAppearance() {
@@ -892,7 +1019,18 @@ export class CharacterRig {
       this.#rideMeshes.push(mesh);
     }
     this.#rideMorphsReady = true;
+    this.#outlineHandle?.syncMorphTargets();
     this.#applyRideMorphs();
+  }
+
+  setOutlineEnabled(visible) {
+    this.#outlineEnabled = Boolean(visible);
+    this.#outlineHandle?.setOutlineVisible(this.#outlineEnabled);
+  }
+
+  setStickerOutlineEnabled(visible) {
+    this.#stickerEnabled = Boolean(visible);
+    this.#outlineHandle?.setStickerVisible(this.#stickerEnabled);
   }
 
   playEmote(id) { return this.#motion?.playEmote(id) ?? false; }
@@ -902,6 +1040,8 @@ export class CharacterRig {
   resetMotion() { this.#motion?.resetMotion(); }
 
   dispose() {
+    this.#outlineHandle?.dispose();
+    this.#outlineHandle = null;
     this.#disposeDynamicNodes();
     for (const g of this.#geometries) g.dispose();
     this.#geometries.length = 0;

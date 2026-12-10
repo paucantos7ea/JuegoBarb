@@ -12,12 +12,12 @@ export class WorldThemes {
       id: 'gala_imperial',
       name: 'Gala Imperial',
       subtitle: 'Noche Estrellada · Bóveda celeste viva, luna creciente monumental y jardines iluminados',
-      orbGradient: 'linear-gradient(135deg, #040312 0%, #3b1b62 52%, #f5a6d4 100%)',
+      orbGradient: 'linear-gradient(135deg, #040312 0%, #4a2278 52%, #f8aad8 100%)',
       envThemeKey: 'night',
       skyTop: 0x040312,
       skyMidHigh: 0x130d38,
-      skyMid: 0x3b1b62,
-      skyBottom: 0x8e4276,
+      skyMid: 0x4a2278,
+      skyBottom: 0xb05894,
       fogColor: 0x1f133e,
       fogDensity: 0.0022,
       hemiSky: 0x8a72c8,
@@ -151,6 +151,25 @@ export class WorldThemes {
 
     if (Array.isArray(theme.moonDir) && theme.moonDir.length === 3) {
       GraphicsSync.uMoonDir.value.set(theme.moonDir[0], theme.moonDir[1], theme.moonDir[2]).normalize();
+    }
+
+    if (GraphicsSync.uToonLightDir?.value) {
+      const toonDir = GraphicsSync.uToonLightDir.value;
+      if (GraphicsSync.uNightFactor.value >= 0.45) {
+        toonDir.copy(GraphicsSync.uMoonDir.value);
+        toonDir.y += 0.14;
+        toonDir.normalize();
+      } else if (Array.isArray(theme.sunPosition) && theme.sunPosition.length === 3) {
+        toonDir.set(theme.sunPosition[0], theme.sunPosition[1], theme.sunPosition[2]).normalize();
+        if (toonDir.y < 0.45) {
+          toonDir.y += 0.14;
+          toonDir.normalize();
+        }
+      } else {
+        toonDir.copy(GraphicsSync.uMoonDir.value);
+        toonDir.y += 0.14;
+        toonDir.normalize();
+      }
     }
 
     if (Array.isArray(theme.windDir) && theme.windDir.length === 2) {

@@ -4,6 +4,7 @@ import { GraphicsSync, createContactShadow } from '../core/Engine.js';
 
 const TAU = Math.PI * 2;
 const LABEL_HIDE_SQ = 32 * 32;   // 1024: oculta etiquetas lejanas para mantener limpio el horizonte
+const OUTLINE_HIDE_SQ = 32 * 32; // 1024: LOD de contornos anime en NPCs lejanos
 const LOOK_DIST_SQ = 6.5 * 6.5;  // 42.25: seguimiento suave de cabeza hacia el jugador
 const TURN_DIST_SQ = 4.2 * 4.2;  // 17.64: giro cortés de NPCs estáticos cercanos
 const STOP_DIST_SQ = 3.2 * 3.2;  // 10.24: los paseantes se detienen amablemente al paso del jugador
@@ -59,7 +60,8 @@ export class NPCManager {
         skinId: 'marfil',
         eyeColorId: 'zafiro',
         accessories: [],
-        heightScale: 1.0
+        heightScale: 1.0,
+        highRes: true
       },
       greeting: '¡Bienvenidos al Palacio de Cristal! Cinco Gemas del Reino brillan ocultas por los jardines, el Salón del Trono, el Balcón Imperial y la Biblioteca Real. ¡Ayúdanos a reunirlas antes de la gran gala!',
       greetings: [
@@ -817,6 +819,7 @@ export class NPCManager {
         animState: 'idle',
         curSpeed: 0,
         lookingAtPlayer: false,
+        outlineVisible: true,
         wasSleeping: false,
         talkCount: 0,
         seed: i * 4.7 + 1.3,
@@ -1173,6 +1176,11 @@ export class NPCManager {
       const showLabel = distSq < LABEL_HIDE_SQ;
       if (npc.label.visible !== showLabel) {
         npc.label.visible = showLabel;
+      }
+      const showOutline = distSq < OUTLINE_HIDE_SQ;
+      if (npc.outlineVisible !== showOutline) {
+        npc.outlineVisible = showOutline;
+        npc.rig.setOutlineEnabled(showOutline);
       }
 
       // LOD 3 (> 85 u): pausa completa de CPU hasta que el jugador se acerque

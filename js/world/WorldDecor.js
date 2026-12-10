@@ -192,6 +192,7 @@ export class WorldDecor {
     // 7. InstancedMeshes de bancos, flores de jardineras, senderos curvos, farolas y rocas con musgo
     this.#buildBenchesInstanced(mats, benchSpecs);
     this.#buildPlanterFlowersInstanced(mats, planterFlowers);
+    this.#buildPalaceTerraceLilyPlanters(mats);
     this.#buildCurvedStonePaths(mats);
     this.#buildLanterns(mats);
     this.#buildMossyRocksInstanced(mats);
@@ -1311,6 +1312,143 @@ export class WorldDecor {
       });
       this.#finalizeStaticInstanced(lavInst);
     }
+  }
+
+  #buildPalaceTerraceLilyPlanters(mats) {
+    const positions = [
+      [-7.4, 0, -15.5],
+      [7.4, 0, -15.5],
+      [-7.4, 0, 17.5],
+      [7.4, 0, 17.5],
+      [-16.2, 0, -5.4],
+      [16.2, 0, 5.4]
+    ];
+
+    const urnProfile = [
+      new THREE.Vector2(0.46, 0.0),
+      new THREE.Vector2(0.48, 0.14),
+      new THREE.Vector2(0.32, 0.24),
+      new THREE.Vector2(0.24, 0.36),
+      new THREE.Vector2(0.34, 0.50),
+      new THREE.Vector2(0.50, 0.72),
+      new THREE.Vector2(0.56, 0.88),
+      new THREE.Vector2(0.54, 0.94),
+      new THREE.Vector2(0.44, 0.94),
+      new THREE.Vector2(0.42, 0.84)
+    ];
+    const urnGeo = new THREE.LatheGeometry(urnProfile, 14);
+    bakeProceduralVertexAO(urnGeo, { aoStrength: 0.36, baseWeight: 0.62, shadowTint: 0x221844 });
+
+    const ringGeo = new THREE.TorusGeometry(0.53, 0.042, 8, 24);
+    ringGeo.rotateX(Math.PI / 2);
+    bakeProceduralVertexAO(ringGeo, { aoStrength: 0.26, shadowTint: 0x221844 });
+
+    const soilGeo = new THREE.CylinderGeometry(0.45, 0.42, 0.06, 12);
+
+    const leafGeo = new THREE.ConeGeometry(0.085, 0.46, 4);
+    leafGeo.translate(0, 0.23, 0);
+
+    const lilyGeo = new THREE.CylinderGeometry(0.145, 0.024, 0.20, 6, 1, true);
+    lilyGeo.translate(0, 0.10, 0);
+
+    const lilyLeafMat = this.#trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b8f54,
+        roughness: 0.42,
+        metalness: 0.04,
+        side: THREE.DoubleSide
+      })
+    );
+
+    const lilyCorollaMat = this.#trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0xffc8e4,
+        emissiveIntensity: 0.36,
+        roughness: 0.38,
+        metalness: 0.02,
+        side: THREE.DoubleSide
+      })
+    );
+
+    const leavesPerPlanter = 6;
+    const liliesPerPlanter = 6;
+
+    const urnInst = this.#createInstanced(urnGeo, mats.marble, positions.length, true, true);
+    const ringInst = this.#createInstanced(ringGeo, mats.roseGold, positions.length, false, true);
+    const soilInst = this.#createInstanced(soilGeo, mats.planterSoil, positions.length, false, true);
+    const leafInst = this.#createInstanced(leafGeo, lilyLeafMat, positions.length * leavesPerPlanter, false, false);
+    const lilyInst = this.#createInstanced(lilyGeo, lilyCorollaMat, positions.length * liliesPerPlanter, false, false);
+
+    leafInst.userData.isFlower = true;
+    lilyInst.userData.isFlower = true;
+
+    const dummy = this.#dummy;
+    const prevOrder = dummy.rotation.order;
+    dummy.rotation.order = 'YXZ';
+
+    const color = new THREE.Color();
+    const palette = [0xfff8fc, 0xffd2ea, 0xffc0e0, 0xfff4f8, 0xffcbe6, 0xffe6f4];
+
+    let leafIdx = 0;
+    let lilyIdx = 0;
+
+    for (let p = 0; p < positions.length; p++) {
+      const [px, py, pz] = positions[p];
+
+      dummy.position.set(px, py, pz);
+      dummy.rotation.set(0, p * 0.52, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      urnInst.setMatrixAt(p, dummy.matrix);
+
+      dummy.position.set(px, py + 0.90, pz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      ringInst.setMatrixAt(p, dummy.matrix);
+
+      dummy.position.set(px, py + 0.86, pz);
+      dummy.updateMatrix();
+      soilInst.setMatrixAt(p, dummy.matrix);
+
+      this.#collision.addCylinderCollider(px, pz, 0.54, py, py + 1.0);
+
+      for (let i = 0; i < leavesPerPlanter; i++) {
+        const ang = (i / leavesPerPlanter) * Math.PI * 2 + p * 0.4;
+        const r = 0.16 + (i % 2) * 0.08;
+        dummy.position.set(px + Math.sin(ang) * r, py + 0.87, pz + Math.cos(ang) * r);
+        dummy.rotation.set(0.44 + (i % 2) * 0.16, ang, 0);
+        dummy.scale.set(1.25, 0.92 + (i % 2) * 0.16, 0.28);
+        dummy.updateMatrix();
+        leafInst.setMatrixAt(leafIdx++, dummy.matrix);
+      }
+
+      for (let i = 0; i < liliesPerPlanter; i++) {
+        const isCenter = i === 0;
+        const ang = isCenter ? 0 : ((i - 1) / (liliesPerPlanter - 1)) * Math.PI * 2 + p * 0.65;
+        const r = isCenter ? 0 : 0.22;
+        const h = isCenter ? 1.14 : 0.98 + (i % 2) * 0.08;
+        const tilt = isCenter ? 0.06 : 0.26 + (i % 2) * 0.10;
+        const sc = isCenter ? 1.15 : 0.92 + (i % 2) * 0.12;
+
+        dummy.position.set(px + Math.sin(ang) * r, py + h, pz + Math.cos(ang) * r);
+        dummy.rotation.set(tilt, ang, 0);
+        dummy.scale.setScalar(sc);
+        dummy.updateMatrix();
+        lilyInst.setMatrixAt(lilyIdx, dummy.matrix);
+        color.setHex(palette[(p + i) % palette.length]);
+        lilyInst.setColorAt(lilyIdx, color);
+        lilyIdx++;
+      }
+    }
+
+    dummy.rotation.order = prevOrder;
+
+    this.#finalizeStaticInstanced(urnInst);
+    this.#finalizeStaticInstanced(ringInst);
+    this.#finalizeStaticInstanced(soilInst);
+    this.#finalizeStaticInstanced(leafInst);
+    this.#finalizeStaticInstanced(lilyInst);
   }
 
   #isStoneSlabBlocked(x, z) {

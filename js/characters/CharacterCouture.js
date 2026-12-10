@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { bakeProceduralVertexAO } from '../core/LumenArtPipeline.js';
-import { initCharacterVertexAttributes, ensureOutwardWinding } from './CharacterAnatomy.js';
+import {
+  initCharacterVertexAttributes,
+  ensureOutwardWinding,
+  FEMALE_TORSO_RINGS,
+  MALE_TORSO_RINGS
+} from './CharacterAnatomy.js';
 
 const TAU = Math.PI * 2;
 const _coutureTexCache = new Map();
@@ -16,51 +21,63 @@ function defaultAxisCenter(c, out = _axisCenter) {
 export const COURT_PALETTES = Object.freeze({
   imperial_lavender: Object.freeze({
     id: 'imperial_lavender',
-    primary: 0xb794e6,
-    secondary: 0xf4ebff,
-    accent: 0xeac27a,
-    deep: 0x623f9e,
-    tulle: 0xd9c2ff
+    primary: 0xc299f5,
+    secondary: 0xf9f2ff,
+    accent: 0xf2ca78,
+    deep: 0x6f46b2,
+    tulle: 0xe3ccff,
+    shadowTint: 0x8b6eb8,
+    outlineColor: 0x4d2d7a
   }),
   champagne_gold: Object.freeze({
     id: 'champagne_gold',
-    primary: 0xf2d1b3,
-    secondary: 0xfff8ee,
-    accent: 0xe6b868,
-    deep: 0xc98f66,
-    tulle: 0xffe8cc
+    primary: 0xfad8b6,
+    secondary: 0xfffaf2,
+    accent: 0xf0c26b,
+    deep: 0xd19366,
+    tulle: 0xffedd4,
+    shadowTint: 0xc7927a,
+    outlineColor: 0x6e4228
   }),
   petal_rose: Object.freeze({
     id: 'petal_rose',
-    primary: 0xf5a6c6,
-    secondary: 0xfff0f6,
-    accent: 0xebc074,
-    deep: 0xc85d8e,
-    tulle: 0xffd2e6
+    primary: 0xff8fc4,
+    secondary: 0xfff7fa,
+    accent: 0xf2c968,
+    deep: 0xd95898,
+    tulle: 0xffd9ec,
+    shadowTint: 0xc28fb8,
+    outlineColor: 0x782b4c
   }),
   starlight_sapphire: Object.freeze({
     id: 'starlight_sapphire',
-    primary: 0x263f7e,
-    secondary: 0xe8f2ff,
-    accent: 0xebbf6b,
-    deep: 0x14224a,
-    tulle: 0x9ec8ff
+    primary: 0x19306e,
+    secondary: 0xf2f7ff,
+    accent: 0xf0c45c,
+    deep: 0x10204d,
+    tulle: 0xaad2ff,
+    shadowTint: 0x7380c7,
+    outlineColor: 0x0a1229
   }),
   palace_emerald: Object.freeze({
     id: 'palace_emerald',
-    primary: 0x2a7c66,
-    secondary: 0xebfff6,
-    accent: 0xeac170,
-    deep: 0x16493c,
-    tulle: 0x9de6cb
+    primary: 0x2a8e74,
+    secondary: 0xf0fff9,
+    accent: 0xf0c772,
+    deep: 0x165445,
+    tulle: 0xa6edd4,
+    shadowTint: 0x4c8a88,
+    outlineColor: 0x113d34
   }),
   velvet_burgundy: Object.freeze({
     id: 'velvet_burgundy',
-    primary: 0x7c2248,
-    secondary: 0xfae8ef,
-    accent: 0xe8be6d,
-    deep: 0x48102a,
-    tulle: 0xea9dc0
+    primary: 0x942456,
+    secondary: 0xfcf0f5,
+    accent: 0xf0c46c,
+    deep: 0x571132,
+    tulle: 0xf0a6c8,
+    shadowTint: 0x8a527c,
+    outlineColor: 0x450d28
   })
 });
 
@@ -111,10 +128,11 @@ function drawGoldPath(ctx, bCtx, rCtx, size, bSize, lw, drawFn) {
  * @returns {{ map: THREE.CanvasTexture, bumpMap: THREE.CanvasTexture, roughnessMap: THREE.CanvasTexture, alphaMap?: THREE.CanvasTexture }}
  */
 export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
-  const primary = palette.primary ?? 0xf5a6c6;
-  const secondary = palette.secondary ?? 0xfff0f6;
-  const accent = palette.accent ?? 0xebc074;
-  const deep = palette.deep ?? primary;
+  const isRoyalVelvet = styleKey === 'royal_velvet';
+  const primary = palette.primary ?? (isRoyalVelvet ? 0x19306e : 0xff8fc4);
+  const secondary = palette.secondary ?? (isRoyalVelvet ? 0xf7f3ed : 0xfff7fa);
+  const accent = palette.accent ?? (isRoyalVelvet ? 0xf0c45c : 0xf2c968);
+  const deep = palette.deep ?? (isRoyalVelvet ? 0x122354 : 0xd95898);
   const frontPanel = palette.frontPanel !== false;
   const tulleColor = palette.tulle ?? secondary;
   const key = `${styleKey}|${primary.toString(16)}|${secondary.toString(16)}|${accent.toString(16)}|${deep.toString(16)}|${frontPanel ? 1 : 0}|${tulleColor.toString(16)}`;
@@ -126,6 +144,8 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
   cAlbedo.width = size;
   cAlbedo.height = size;
   const ctx = cAlbedo.getContext('2d');
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
   const bSize = 512;
   const cBump = document.createElement('canvas');
@@ -134,22 +154,27 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
   const bCtx = cBump.getContext('2d');
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, bSize, bSize);
+  bCtx.lineCap = 'round';
+  bCtx.lineJoin = 'round';
 
   const cRough = document.createElement('canvas');
   cRough.width = bSize;
   cRough.height = bSize;
   const rCtx = cRough.getContext('2d');
+  rCtx.lineCap = 'round';
+  rCtx.lineJoin = 'round';
 
   const goldCss = hexCss(accent);
-  const goldLight = mixHexCss(accent, 0xffffff, 0.38);
+  const goldLight = mixHexCss(accent, 0xfff8dc, 0.45);
+  const goldPetalFill = mixHexCss(accent, 0xfff4cc, 0.25);
   let alphaMap = null;
 
   if (styleKey === 'silk_embroidery') {
-    // Gradiente pastel luminoso (v=1 cintura en y=0 -> v=0 dobladillo en y=size)
+    // Gradiente pastel luminoso precompensado ACES (sombras aclaradas para lectura cel-shading limpia)
     const grad = ctx.createLinearGradient(0, 0, 0, size);
-    grad.addColorStop(0.0, mixHexCss(secondary, primary, 0.16));
-    grad.addColorStop(0.45, mixHexCss(primary, 0xffffff, 0.20));
-    grad.addColorStop(1.0, mixHexCss(primary, deep, 0.14));
+    grad.addColorStop(0.0, mixHexCss(secondary, primary, 0.14));
+    grad.addColorStop(0.45, mixHexCss(primary, 0xffffff, 0.24));
+    grad.addColorStop(1.0, mixHexCss(primary, deep, 0.08));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
@@ -168,8 +193,8 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
     rCtx.fillRect(0, 0, bSize, bSize);
 
     ctx.strokeStyle = goldCss;
-    bCtx.strokeStyle = '#e8e8e8';
-    rCtx.strokeStyle = '#484848';
+    bCtx.strokeStyle = '#ececec';
+    rCtx.strokeStyle = '#383838';
 
     // Panel central frontal marfil/crema (u in [0.435, 0.565], ensanchando suavemente hacia el bajo)
     if (frontPanel) {
@@ -178,9 +203,9 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
       const botL = size * 0.412;
       const botR = size * 0.588;
       const panelGrad = ctx.createLinearGradient(0, 0, 0, size);
-      panelGrad.addColorStop(0.0, mixHexCss(secondary, 0xfffaf4, 0.72));
-      panelGrad.addColorStop(0.65, mixHexCss(secondary, 0xfcf2e6, 0.56));
-      panelGrad.addColorStop(1.0, mixHexCss(secondary, 0xf7e8d8, 0.46));
+      panelGrad.addColorStop(0.0, mixHexCss(secondary, 0xfffcf8, 0.76));
+      panelGrad.addColorStop(0.65, mixHexCss(secondary, 0xfcf5ee, 0.62));
+      panelGrad.addColorStop(1.0, mixHexCss(secondary, 0xf7f0e6, 0.52));
       ctx.fillStyle = panelGrad;
       ctx.beginPath();
       ctx.moveTo(topL, 0);
@@ -190,11 +215,11 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
       ctx.closePath();
       ctx.fill();
 
-      // Doble galón dorado enmarcando ambos lados del panel frontal
+      // Doble galón dorado nítido enmarcando ambos lados del panel frontal
       for (const sign of [-1, 1]) {
         const xTop = size * 0.5 + sign * (size * 0.065);
         const xBot = size * 0.5 + sign * (size * 0.088);
-        drawGoldPath(ctx, bCtx, rCtx, size, bSize, 4.0, (c, s) => {
+        drawGoldPath(ctx, bCtx, rCtx, size, bSize, 4.2, (c, s) => {
           c.moveTo(xTop * s, 0);
           c.lineTo(xBot * s, size * 0.94 * s);
         });
@@ -206,7 +231,7 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
     }
 
     // Cenefa imperial ornamentada de filigrana y rosas doradas en el bajo (y in [830..990])
-    for (const [bandY, lw] of [[834, 4.0], [848, 2.2], [972, 3.0], [986, 6.0]]) {
+    for (const [bandY, lw] of [[834, 4.2], [848, 2.2], [972, 3.2], [986, 6.2]]) {
       drawGoldPath(ctx, bCtx, rCtx, size, bSize, lw, (c, s) => {
         c.moveTo(0, bandY * s);
         c.lineTo(size * s, bandY * s);
@@ -221,62 +246,69 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
       const cy = 910;
 
       // Volutas S-scroll simétricas
-      drawGoldPath(ctx, bCtx, rCtx, size, bSize, 3.2, (c, s) => {
+      drawGoldPath(ctx, bCtx, rCtx, size, bSize, 3.4, (c, s) => {
         c.moveTo((cx - step * 0.46) * s, (cy + 34) * s);
         c.bezierCurveTo((cx - step * 0.24) * s, (cy - 44) * s, (cx + step * 0.24) * s, (cy - 44) * s, (cx + step * 0.46) * s, (cy + 34) * s);
         c.moveTo((cx - step * 0.40) * s, (cy + 48) * s);
         c.quadraticCurveTo(cx * s, (cy + 14) * s, (cx + step * 0.40) * s, (cy + 48) * s);
       });
 
-      // Rosa estilizada dorada de 5 pétalos
-      ctx.fillStyle = goldLight;
-      ctx.beginPath();
-      ctx.arc(cx, cy - 6, 7.5, 0, TAU);
-      ctx.fill();
-      bCtx.fillStyle = '#e8e8e8';
-      bCtx.beginPath();
-      bCtx.arc(cx * scale, (cy - 6) * scale, 7.5 * scale, 0, TAU);
-      bCtx.fill();
-      rCtx.fillStyle = '#484848';
-      rCtx.beginPath();
-      rCtx.arc(cx * scale, (cy - 6) * scale, 8.5 * scale, 0, TAU);
-      rCtx.fill();
-
+      // Rosa estilizada dorada de 5 pétalos con relleno limpio y trazo nítido
       for (let p = 0; p < 5; p++) {
         const a = (p / 5) * TAU - Math.PI / 2;
         const px = cx + Math.cos(a) * 15;
         const py = cy - 6 + Math.sin(a) * 15;
-        drawGoldPath(ctx, bCtx, rCtx, size, bSize, 2.6, (c, s) => {
-          c.ellipse(px * s, py * s, 6.5 * s, 10 * s, a, 0, TAU);
+        ctx.fillStyle = goldPetalFill;
+        ctx.beginPath();
+        ctx.ellipse(px, py, 6.2, 9.6, a, 0, TAU);
+        ctx.fill();
+        drawGoldPath(ctx, bCtx, rCtx, size, bSize, 2.8, (c, s) => {
+          c.ellipse(px * s, py * s, 6.2 * s, 9.6 * s, a, 0, TAU);
         });
       }
 
+      ctx.fillStyle = goldLight;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 6, 7.6, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = goldCss;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+      bCtx.fillStyle = '#ececec';
+      bCtx.beginPath();
+      bCtx.arc(cx * scale, (cy - 6) * scale, 7.6 * scale, 0, TAU);
+      bCtx.fill();
+      rCtx.fillStyle = '#383838';
+      rCtx.beginPath();
+      rCtx.arc(cx * scale, (cy - 6) * scale, 8.6 * scale, 0, TAU);
+      rCtx.fill();
+
       // Festones en el borde inferior de la cenefa
-      drawGoldPath(ctx, bCtx, rCtx, size, bSize, 3.0, (c, s) => {
+      drawGoldPath(ctx, bCtx, rCtx, size, bSize, 3.2, (c, s) => {
         c.arc(cx * s, 972 * s, step * 0.23 * s, Math.PI, TAU);
       });
     }
   } else if (styleKey === 'peplum_silk') {
     const grad = ctx.createLinearGradient(0, 0, 0, size);
-    grad.addColorStop(0.0, mixHexCss(secondary, primary, 0.16));
-    grad.addColorStop(0.65, mixHexCss(primary, 0xffffff, 0.16));
-    grad.addColorStop(1.0, mixHexCss(primary, deep, 0.10));
+    grad.addColorStop(0.0, mixHexCss(secondary, primary, 0.14));
+    grad.addColorStop(0.65, mixHexCss(primary, 0xffffff, 0.22));
+    grad.addColorStop(1.0, mixHexCss(primary, deep, 0.06));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
     rCtx.fillStyle = '#ededed';
     rCtx.fillRect(0, 0, bSize, bSize);
 
-    // Ribete dorado limpio en el borde inferior (v in [0..0.07] => y in [0.93*size..size])
+    // Ribete dorado limpio y nítido en el borde inferior (v in [0..0.07] => y in [0.93*size..size])
     ctx.strokeStyle = goldCss;
-    bCtx.strokeStyle = '#e8e8e8';
-    rCtx.strokeStyle = '#484848';
+    bCtx.strokeStyle = '#ececec';
+    rCtx.strokeStyle = '#383838';
 
-    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 2.5, (c, s) => {
+    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 2.8, (c, s) => {
       c.moveTo(0, size * 0.936 * s);
       c.lineTo(size * s, size * 0.936 * s);
     });
-    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 7.5, (c, s) => {
+    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 7.6, (c, s) => {
       c.moveTo(0, size * 0.974 * s);
       c.lineTo(size * s, size * 0.974 * s);
     });
@@ -288,36 +320,36 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
       const dy = size * 0.953;
       ctx.fillStyle = goldLight;
       ctx.beginPath();
-      ctx.arc(dx, dy, 2.4, 0, TAU);
+      ctx.arc(dx, dy, 2.6, 0, TAU);
       ctx.fill();
-      bCtx.fillStyle = '#e8e8e8';
+      bCtx.fillStyle = '#ececec';
       bCtx.beginPath();
-      bCtx.arc(dx, dy, 2.4, 0, TAU);
+      bCtx.arc(dx, dy, 2.6, 0, TAU);
       bCtx.fill();
-      rCtx.fillStyle = '#484848';
+      rCtx.fillStyle = '#383838';
       rCtx.beginPath();
-      rCtx.arc(dx, dy, 2.8, 0, TAU);
+      rCtx.arc(dx, dy, 3.0, 0, TAU);
       rCtx.fill();
     }
   } else if (styleKey === 'corset_lace') {
     const sideGrad = ctx.createLinearGradient(0, 0, 0, size);
-    sideGrad.addColorStop(0.0, mixHexCss(secondary, primary, 0.28));
-    sideGrad.addColorStop(0.65, mixHexCss(primary, 0xffffff, 0.16));
-    sideGrad.addColorStop(1.0, mixHexCss(primary, deep, 0.12));
+    sideGrad.addColorStop(0.0, mixHexCss(secondary, primary, 0.22));
+    sideGrad.addColorStop(0.65, mixHexCss(primary, 0xffffff, 0.22));
+    sideGrad.addColorStop(1.0, mixHexCss(primary, deep, 0.07));
     ctx.fillStyle = sideGrad;
     ctx.fillRect(0, 0, size, size);
 
     rCtx.fillStyle = '#ededed';
     rCtx.fillRect(0, 0, bSize, bSize);
 
-    // Panel central frontal marfil en V (u in [0.40, 0.60] en escote -> afinando en V hacia cintura)
+    // Panel central frontal marfil nítido en V (u in [0.40, 0.60] -> afinando en V; también chaleco/ascot)
     const topL = size * 0.40;
     const topR = size * 0.60;
     const botL = size * 0.455;
     const botR = size * 0.545;
     const ivoryGrad = ctx.createLinearGradient(0, 0, 0, size);
-    ivoryGrad.addColorStop(0.0, mixHexCss(secondary, 0xfffaf3, 0.78));
-    ivoryGrad.addColorStop(1.0, mixHexCss(secondary, 0xf9ecde, 0.62));
+    ivoryGrad.addColorStop(0.0, mixHexCss(secondary, 0xfffcf8, 0.78));
+    ivoryGrad.addColorStop(1.0, mixHexCss(secondary, 0xf7f3ed, 0.72));
     ctx.fillStyle = ivoryGrad;
     ctx.beginPath();
     ctx.moveTo(topL, 0);
@@ -328,7 +360,7 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
     ctx.fill();
 
     // Costuras sutiles de ballenas en los laterales pastel
-    ctx.strokeStyle = mixHexCss(primary, 0xffffff, 0.35);
+    ctx.strokeStyle = mixHexCss(primary, 0xffffff, 0.38);
     ctx.lineWidth = 1.6;
     for (const uSide of [0.12, 0.26, 0.74, 0.88]) {
       ctx.beginPath();
@@ -337,12 +369,12 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
       ctx.stroke();
     }
 
-    // Costuras doradas finas en los bordes del panel en V, escote corazón y cintura
+    // Costuras doradas finas y nítidas en los bordes del panel en V, escote corazón y cintura
     ctx.strokeStyle = goldCss;
-    bCtx.strokeStyle = '#e8e8e8';
-    rCtx.strokeStyle = '#484848';
+    bCtx.strokeStyle = '#ececec';
+    rCtx.strokeStyle = '#383838';
 
-    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 2.8, (c, s) => {
+    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 3.0, (c, s) => {
       c.moveTo(topL * s, 0);
       c.lineTo(botL * s, size * s);
       c.moveTo(topR * s, 0);
@@ -350,7 +382,7 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
     });
 
     // Ribete dorado en escote (v ≈ 1, y cerca de 0) y cintura (v ≈ 0, y cerca de size)
-    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 4.0, (c, s) => {
+    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 4.2, (c, s) => {
       c.moveTo(0, 12 * s);
       c.lineTo(size * s, 12 * s);
       c.moveTo(0, (size - 10) * s);
@@ -358,7 +390,7 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
     });
     for (let i = 0; i < 16; i++) {
       const lx = (i + 0.5) * (size / 16);
-      drawGoldPath(ctx, bCtx, rCtx, size, bSize, 2.0, (c, s) => {
+      drawGoldPath(ctx, bCtx, rCtx, size, bSize, 2.2, (c, s) => {
         c.arc(lx * s, 16 * s, (size / 32) * s, 0, Math.PI);
       });
     }
@@ -409,10 +441,14 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
     alphaMap.wrapT = THREE.ClampToEdgeWrapping;
     alphaMap.needsUpdate = true;
   } else {
-    // 'royal_velvet': paño azul medianoche luminoso (#213870 -> #192b58, nunca negro puro)
+    // 'royal_velvet': azul marino real vivo y saturado (#19306e -> #122354) para no virar a gris bajo ACES nocturno
     const hasCustomPrimary = palette.primary != null;
-    const topNavy = hasCustomPrimary ? mixHexCss(primary, 0x213870, primary === 0x263f7e ? 0.35 : 0.0) : '#213870';
-    const botNavy = hasCustomPrimary ? mixHexCss(primary, deep, 0.36) : '#192b58';
+    const topNavy = hasCustomPrimary
+      ? (primary === 0x19306e ? '#19306e' : mixHexCss(primary, 0x19306e, primary === 0x243b73 ? 0.55 : 0.0))
+      : '#19306e';
+    const botNavy = hasCustomPrimary
+      ? (primary === 0x19306e && deep === 0x10204d ? '#122354' : mixHexCss(primary, deep, 0.42))
+      : '#122354';
     const vGrad = ctx.createLinearGradient(0, 0, 0, size);
     vGrad.addColorStop(0.0, topNavy);
     vGrad.addColorStop(1.0, botNavy);
@@ -432,14 +468,14 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
     rCtx.fillRect(0, 0, bSize, bSize);
 
     ctx.strokeStyle = goldCss;
-    bCtx.strokeStyle = '#e8e8e8';
-    rCtx.strokeStyle = '#484848';
+    bCtx.strokeStyle = '#ececec';
+    rCtx.strokeStyle = '#383838';
 
-    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 6.0, (c, s) => {
+    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 6.2, (c, s) => {
       c.moveTo(0, size * 0.935 * s);
       c.lineTo(size * s, size * 0.935 * s);
     });
-    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 2.0, (c, s) => {
+    drawGoldPath(ctx, bCtx, rCtx, size, bSize, 2.2, (c, s) => {
       c.moveTo(0, size * 0.905 * s);
       c.lineTo(size * s, size * 0.905 * s);
     });
@@ -467,32 +503,6 @@ export function getCoutureTextures(styleKey = 'silk_embroidery', palette = {}) {
   _coutureTexCache.set(key, res);
   return res;
 }
-
-const FEMALE_TORSO_RINGS = [
-  [0.860, 0.000, 0.000, 0.000, 0.000],
-  [0.874, -0.004, 0.112, 0.084, 0.096],
-  [0.935, 0.000, 0.132, 0.092, 0.105],
-  [1.035, 0.008, 0.092, 0.070, 0.074],
-  [1.120, 0.012, 0.106, 0.082, 0.080],
-  [1.215, 0.016, 0.132, 0.108, 0.084],
-  [1.275, 0.012, 0.138, 0.104, 0.084],
-  [1.342, 0.002, 0.136, 0.078, 0.076],
-  [1.376, -0.004, 0.056, 0.048, 0.048],
-  [1.390, -0.006, 0.000, 0.000, 0.000]
-];
-
-const MALE_TORSO_RINGS = [
-  [0.888, 0.000, 0.000, 0.000, 0.000],
-  [0.898, -0.002, 0.118, 0.088, 0.096],
-  [0.955, 0.002, 0.140, 0.098, 0.104],
-  [1.040, 0.006, 0.132, 0.092, 0.094],
-  [1.125, 0.008, 0.138, 0.098, 0.096],
-  [1.235, 0.010, 0.166, 0.116, 0.102],
-  [1.345, 0.006, 0.194, 0.118, 0.104],
-  [1.418, -0.002, 0.178, 0.096, 0.090],
-  [1.462, -0.006, 0.072, 0.064, 0.064],
-  [1.475, -0.008, 0.000, 0.000, 0.000]
-];
 
 const DEFAULT_BALLGOWN_PROFILE = [
   [0.108, 1.04, 0.85],
@@ -1032,6 +1042,42 @@ function addSweetheartCorsetDetails(add, m, waistY, skirtProfile = DEFAULT_BALLG
   }
 }
 
+function applyOutlineMetadata(mesh, mat, materials, outfit, isMale = false, forceNoOutline = false) {
+  const isTulle =
+    forceNoOutline ||
+    (materials.tulle && mat === materials.tulle) ||
+    (materials.shawl && mat === materials.shawl) ||
+    mat?.userData?.charPreset === 'tulleSparkle';
+  if (isTulle) {
+    mesh.userData.noOutline = true;
+    return;
+  }
+
+  let preset = null;
+  if (mat === materials.roseGold || mat?.userData?.charPreset === 'goldFiligree') {
+    preset = 'goldFiligree';
+  } else if (mat === materials.crystal || mat?.userData?.charPreset === 'crystalGem') {
+    preset = 'crystalGem';
+  } else if (mat?.userData?.charPreset === 'velvet' || (isMale && mat === materials.primary)) {
+    preset = 'velvet';
+  } else if (
+    mat?.userData?.charPreset === 'silk' ||
+    mat === materials.primary ||
+    mat === materials.secondary ||
+    mat === materials.bodice ||
+    mat === materials.peplum
+  ) {
+    preset = 'silk';
+  }
+
+  if (preset) {
+    mesh.userData.outlinePreset = preset;
+  }
+  if (outfit?.outlineColor != null && (preset === 'silk' || preset === 'velvet')) {
+    mesh.userData.outlineColor = outfit.outlineColor;
+  }
+}
+
 /**
  * Construye el vestuario femenino de Alta Costura Real (6 estilos del catálogo + siluetas de corte).
  *
@@ -1061,15 +1107,21 @@ export function buildPrincessGown(outfit, materials, metrics, options = {}) {
     mesh.scale.set(sx, sy, sz);
     mesh.castShadow = mat !== materials.crystal && mat !== materials.tulle;
     mesh.receiveShadow = true;
+    applyOutlineMetadata(mesh, mat, materials, outfit, false, false);
     if (target) target.add(mesh);
     return mesh;
   };
 
-  const addSkirt = (geo, mat, rideBias = 0.0, noMerge = false) => {
+  const addSkirt = (geo, mat, rideBias = 0.0, noMerge = false, noOutline = false) => {
     const mesh = add(geo, mat);
     mesh.userData.skirtPart = true;
     mesh.userData.rideBias = rideBias;
     if (noMerge) mesh.userData.noMerge = true;
+    if (noOutline) {
+      mesh.userData.noOutline = true;
+      delete mesh.userData.outlinePreset;
+      delete mesh.userData.outlineColor;
+    }
     return mesh;
   };
 
@@ -1090,10 +1142,12 @@ export function buildPrincessGown(outfit, materials, metrics, options = {}) {
       inner.position.set(-side * 0.006, 0.002, 0);
       inner.castShadow = true;
       inner.receiveShadow = true;
+      applyOutlineMetadata(inner, sleeveMat, materials, outfit, false, false);
 
       const cuff = new THREE.Mesh(cuffGeo, materials.roseGold);
       cuff.rotation.x = Math.PI / 2;
       cuff.position.set(-side * 0.006, -0.103, 0);
+      applyOutlineMetadata(cuff, materials.roseGold, materials, outfit, false, false);
 
       sleeveGrp.add(inner, cuff);
       sh.add(sleeveGrp);
@@ -1111,11 +1165,11 @@ export function buildPrincessGown(outfit, materials, metrics, options = {}) {
     ];
     const tulleProfile = mainProfile.map(([r, y, zr], i) => [r + 0.022, i === mainProfile.length - 1 ? 0.035 : y, zr]);
 
-    // 1. Enagua interior suave
+    // 1. Enagua interior suave (sin outline para evitar doble trazo)
     addSkirt(createGownSkirtGeometry({
       profile: [[0.098, waistY, 0.85], [0.205, 0.82, 0.90], [0.345, 0.44, 0.94], [0.45, 0.10, 0.96]],
       radialSegs: 36, verticalRings: 16, pleatCount: 10, pleatDepth: 0.022, hemWave: 0.006, swayPower: 1.25
-    }), materials.secondary, -0.010, true);
+    }), materials.secondary, -0.010, true, true);
 
     // 2. Falda acampanada principal suave (48x20)
     addSkirt(createGownSkirtGeometry({
@@ -1419,6 +1473,7 @@ export function buildPrinceRegalia(outfit, materials, metrics, options = {}) {
     mesh.scale.set(sx, sy, sz);
     mesh.castShadow = mat !== materials.crystal;
     mesh.receiveShadow = true;
+    applyOutlineMetadata(mesh, mat, materials, outfit, true, false);
     if (target) target.add(mesh);
     return mesh;
   };
@@ -1549,6 +1604,7 @@ export function buildPrinceRegalia(outfit, materials, metrics, options = {}) {
     const cuff = new THREE.Mesh(forearmCuffGeo, materials.roseGold);
     cuff.rotation.x = Math.PI / 2;
     cuff.position.y = -(metrics?.forearmLen ?? 0.265) + 0.02;
+    applyOutlineMetadata(cuff, materials.roseGold, materials, outfit, true, false);
     cuffGrp.add(cuff);
     fore.add(cuffGrp);
     cuffNodes.push(cuffGrp);
@@ -1562,6 +1618,7 @@ export function buildPrinceRegalia(outfit, materials, metrics, options = {}) {
     const bootCuff = new THREE.Mesh(bootCuffGeo, materials.roseGold);
     bootCuff.rotation.x = Math.PI / 2;
     bootCuff.position.y = -0.028;
+    applyOutlineMetadata(bootCuff, materials.roseGold, materials, outfit, true, false);
     bootGrp.add(bootCuff);
     shin.add(bootGrp);
     cuffNodes.push(bootGrp);

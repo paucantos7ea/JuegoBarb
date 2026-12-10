@@ -61,37 +61,40 @@ export class PoseLibrary {
     for (const key in partial) p[key] += (partial[key] - p[key]) * w;
   }
 
-  /** Reposo grácil: respiración en pecho/hombros, traspaso sutil de peso y postura refinada. */
+  /** Reposo grácil: respiración en pecho/hombros, contrapposto suave y postura refinada para lucir lineart y proporciones. */
   static idle(p, t, baseZ, isMale = false) {
-    const breath = Math.sin(t * 1.65);
-    const sway = Math.sin(t * 0.48);
+    const breath = Math.sin(t * 1.55);
+    const sway = Math.sin(t * 0.44);
+    const headPoise = Math.sin(t * 0.32 + 0.45);
     p.breath = breath;
-    p.bodyX = sway * (isMale ? 0.008 : 0.013);
-    p.bodyRotZ = sway * (isMale ? 0.009 : 0.015);
-    p.spineZ = -sway * (isMale ? 0.016 : 0.025);
-    p.spineX = breath * 0.009;
-    p.headZ = sway * 0.014;
-    p.headY = Math.sin(t * 0.35) * 0.14 + Math.sin(t * 0.87 + 1.1) * 0.04;
-    p.headX = Math.sin(t * 0.58) * 0.032 - breath * 0.012;
+    p.bodyX = sway * (isMale ? 0.008 : 0.014);
+    p.bodyRotZ = sway * (isMale ? 0.010 : 0.018);
+    p.bodyRotY = sway * (isMale ? 0.015 : 0.024);
+    p.spineZ = -sway * (isMale ? 0.018 : 0.028);
+    p.spineY = -sway * (isMale ? 0.012 : 0.020);
+    p.spineX = breath * 0.010 - (isMale ? 0.005 : 0.010);
+    p.headZ = sway * (isMale ? 0.018 : 0.026) + headPoise * 0.012;
+    p.headY = headPoise * 0.12 + Math.sin(t * 0.78 + 1.1) * 0.035;
+    p.headX = Math.sin(t * 0.52) * 0.028 - breath * 0.013;
 
     if (isMale) {
-      p.lArmZ = baseZ + breath * 0.012 + sway * 0.006;
-      p.rArmZ = -(baseZ + breath * 0.012 - sway * 0.006);
-      p.lArmX = Math.sin(t * 0.48 + 0.6) * 0.022 - 0.025;
-      p.rArmX = Math.sin(t * 0.48 + 2.2) * 0.022 - 0.035;
+      p.lArmZ = baseZ + breath * 0.013 + sway * 0.008;
+      p.rArmZ = -(baseZ + breath * 0.013 - sway * 0.008);
+      p.lArmX = Math.sin(t * 0.44 + 0.6) * 0.022 - 0.024;
+      p.rArmX = Math.sin(t * 0.44 + 2.2) * 0.022 - 0.034;
       p.lForeX = -0.18 + breath * 0.012;
       p.rForeX = -0.18 + breath * 0.012;
       p.lForeZ = 0.05;
       p.rForeZ = -0.05;
     } else {
-      p.lArmZ = baseZ + breath * 0.015 + sway * 0.010;
-      p.rArmZ = -(baseZ + breath * 0.015 - sway * 0.010);
-      p.lArmX = Math.sin(t * 0.48 + 0.8) * 0.028 - 0.02;
-      p.rArmX = Math.sin(t * 0.48 + 2.4) * 0.028 - 0.02;
+      p.lArmZ = baseZ + breath * 0.016 + sway * 0.012;
+      p.rArmZ = -(baseZ + breath * 0.016 - sway * 0.012);
+      p.lArmX = Math.sin(t * 0.44 + 0.8) * 0.028 - 0.018;
+      p.rArmX = Math.sin(t * 0.44 + 2.4) * 0.028 - 0.018;
       p.lForeX = -0.22 + breath * 0.016;
       p.rForeX = -0.22 + breath * 0.016;
-      p.lForeZ = 0.07 + sway * 0.006;
-      p.rForeZ = -0.07 + sway * 0.006;
+      p.lForeZ = 0.075 + sway * 0.009;
+      p.rForeZ = -0.075 + sway * 0.009;
     }
 
     p.rLegX = -Math.max(0, sway) * (isMale ? 0.035 : 0.055);

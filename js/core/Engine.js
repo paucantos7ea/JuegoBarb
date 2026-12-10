@@ -15,6 +15,7 @@ const QUALITY_STORAGE_KEY = 'reino_rosa_quality_v1';
 export const GraphicsSync = {
   uTime: { value: 0 },
   uMoonDir: { value: new THREE.Vector3(0.1827, 0.4772, -0.8596).normalize() },
+  uToonLightDir: { value: new THREE.Vector3(0.24, 0.62, 0.75).normalize() },
   uMoonColor: { value: new THREE.Color(0xfff1d6) },
   uSkyZenith: { value: new THREE.Color(0x050414) },
   uSkyMid: { value: new THREE.Color(0x2a1452) },
@@ -309,13 +310,13 @@ const LumenGradeShader = {
       vec4 texel = texture2D(tDiffuse, vUv);
       vec3 c = texel.rgb;
 
-      c = mix(c, c * c * (3.0 - 2.0 * c), mix(0.05, 0.16, uNightFactor));
+      c = mix(c, c * c * (3.0 - 2.0 * c), mix(0.04, 0.11, uNightFactor));
       float lum = dot(c, vec3(0.25, 0.60, 0.15));
       c = mix(vec3(lum), c, mix(1.02, 1.10, uNightFactor));
       c += vec3(0.0, 0.002, 0.008) * uNightFactor;
 
       vec2 p = vUv * 2.0 - 1.0;
-      c *= 1.0 - mix(0.08, 0.22, uNightFactor) * smoothstep(0.45, 1.5, length(p * vec2(0.9, 1.0)));
+      c *= 1.0 - mix(0.06, 0.17, uNightFactor) * smoothstep(0.45, 1.5, length(p * vec2(0.9, 1.0)));
 
       float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + fract(uTime) * 19.0, vec2(0.06711056, 0.00583715))));
       c += (ign - 0.5) / 255.0;
@@ -816,7 +817,7 @@ export class Engine {
         if (!mat || mat.userData?.__calibratedVersion === version) continue;
         if (mat.userData) mat.userData.__calibratedVersion = version;
 
-        if ('envMapIntensity' in mat) {
+        if ('envMapIntensity' in mat && !mat.userData?.preserveEnvMapIntensity) {
           const target = mat.isMeshPhysicalMaterial ? Math.min(1.0, envValue * 1.1) : envValue;
           if (mat.envMapIntensity !== target) mat.envMapIntensity = target;
         }

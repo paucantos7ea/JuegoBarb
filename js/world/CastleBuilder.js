@@ -234,17 +234,17 @@ export class CastleBuilder {
 
     const stained = createLumenMaterial({
       map: this.#textures.getTexture('stainedCrystal', 1, 2),
-      emissive: 0xffb8df,
-      emissiveIntensity: 0.22,
+      emissive: 0xffca8e,
+      emissiveIntensity: 0.34,
       roughness: 0.18,
       metalness: 0.12,
       transparent: true,
       opacity: 0.84
     }, {
       warmWindow: true,
-      windowGlowStrength: 1.15,
-      windowCoreColor: 0xffd082,
-      windowEdgeColor: 0xf47ec4,
+      windowGlowStrength: 1.38,
+      windowCoreColor: 0xffe098,
+      windowEdgeColor: 0xf78ac8,
       preserveRoughness: true,
       cacheTag: 'castle_stained'
     });
@@ -897,7 +897,7 @@ export class CastleBuilder {
       this.#vaultCrystalMat.emissiveIntensity = Math.min(0.28, theme.crystalEmissive * 0.35);
     }
     if (this.#stainedMat && typeof theme.crystalEmissive === 'number') {
-      this.#stainedMat.emissiveIntensity = Math.min(0.36, theme.crystalEmissive * 0.45);
+      this.#stainedMat.emissiveIntensity = Math.min(0.46, theme.crystalEmissive * 0.50);
     }
     for (const entry of this.#lights) {
       entry.light.intensity = entry.baseIntensity * (0.65 + (theme.lanternIntensity ?? 1) * 0.35);

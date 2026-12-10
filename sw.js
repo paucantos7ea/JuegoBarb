@@ -1,5 +1,5 @@
-const CACHE_STATIC = 'reino-rosa-static-v22';
-const CACHE_ASSETS = 'reino-rosa-assets-v22';
+const CACHE_STATIC = 'reino-rosa-static-v23';
+const CACHE_ASSETS = 'reino-rosa-assets-v23';
 
 const PRECACHE_URLS = [
   './',
@@ -41,10 +41,10 @@ const PRECACHE_URLS = [
   './js/world/WorldDecor.js',
   './js/world/WorldThemes.js',
   './js/characters/CharacterAnatomy.js',
-  './js/characters/CharacterAnimator.js',
   './js/characters/CharacterCouture.js',
   './js/characters/CharacterFaceHair.js',
   './js/characters/CharacterMotion.js',
+  './js/characters/CharacterOutline.js',
   './js/characters/CharacterRig.js',
   './js/characters/CharacterShader.js',
   './js/characters/NPCManager.js',
@@ -53,10 +53,6 @@ const PRECACHE_URLS = [
   './js/characters/RidingDrape.js',
   './js/characters/SpeechBubble.js',
   './js/characters/catalog/CatalogData.js',
-  './js/characters/catalog/FaceBuilder.js',
-  './js/characters/catalog/HairBuilder.js',
-  './js/characters/catalog/OutfitBuilder.js',
-  './js/characters/catalog/PrinceRigBuilder.js',
   './js/wardrobe/WardrobeCamera.js',
   './js/wardrobe/WardrobeFX.js',
   './js/wardrobe/WardrobeUI.js',

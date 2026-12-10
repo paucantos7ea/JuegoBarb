@@ -6,8 +6,8 @@ export const FACE_UV = Object.freeze({
   eyeUL: 0.375,
   eyeUR: 0.625,
   eyeV: 0.487,
-  eyeHalfU: 0.072,
-  eyeHalfV: 0.074
+  eyeHalfU: 0.076,
+  eyeHalfV: 0.078
 });
 
 const TAU = Math.PI * 2;
@@ -42,6 +42,14 @@ function shadeHex(hex, factor) {
   const r = Math.min(255, Math.max(0, Math.round(((hex >> 16) & 0xff) * factor)));
   const g = Math.min(255, Math.max(0, Math.round(((hex >> 8) & 0xff) * factor)));
   const b = Math.min(255, Math.max(0, Math.round((hex & 0xff) * factor)));
+  return `rgb(${r},${g},${b})`;
+}
+
+function mixHexCss(hexA, hexB, t) {
+  const k = clamp01(t);
+  const r = Math.round(((hexA >> 16) & 0xff) * (1 - k) + ((hexB >> 16) & 0xff) * k);
+  const g = Math.round(((hexA >> 8) & 0xff) * (1 - k) + ((hexB >> 8) & 0xff) * k);
+  const b = Math.round((hexA & 0xff) * (1 - k) + (hexB & 0xff) * k);
   return `rgb(${r},${g},${b})`;
 }
 
@@ -98,7 +106,7 @@ export function createStylizedHeadGeometry(archetype = 'female') {
       const horiz = Math.exp(-Math.pow(x / 0.010, 2));
       const bridge = Math.exp(-Math.pow((y + 0.010) / 0.020, 2));
       const tip = Math.exp(-Math.pow((y + 0.024) / 0.010, 2));
-      z += horiz * (bridge * 0.004 + tip * (isMale ? 0.009 : 0.007));
+      z += horiz * (bridge * 0.0025 + tip * (isMale ? 0.006 : 0.0045));
     }
 
     // Mandíbula suavemente afinada hacia mentón dulce sin picos puntiagudos
@@ -165,6 +173,7 @@ export function createStylizedHeadGeometry(archetype = 'female') {
     noiseStrength: 0.0
   });
   baseGeo.setAttribute('aSmoothNormal', new THREE.BufferAttribute(smoothArr, 3));
+  baseGeo.userData.isHeadGeometry = true;
   initCharacterVertexAttributes(baseGeo, 0, 0);
   baseGeo.computeBoundingBox();
   baseGeo.computeBoundingSphere();
@@ -172,13 +181,14 @@ export function createStylizedHeadGeometry(archetype = 'female') {
 }
 
 /**
- * Dibuja un ojo anime/RPG 3D multicapa con simetría especular exacta alrededor de cx = 512.
+ * Dibuja un ojo anime/RPG 3D multicapa de alto contraste con simetría especular exacta alrededor de cx = 512.
  * En el espacio local espejado (scale(side, 1)), +X siempre es el extremo exterior del ojo.
  */
 function drawAnimeEye(ctx, cx, cy, side, opts) {
   const { isMale, eye, skinHex } = opts;
-  const ew = isMale ? 52 : 58;
-  const eh = isMale ? 38 : 58;
+  const ew = isMale ? 54 : 62;
+  const eh = isMale ? 40 : 66;
+  const isSapphire = eye.id === 'zafiro' || (!eye.id && eye.iris === 0x2d78e6);
 
   ctx.save();
   ctx.translate(cx, cy);
@@ -205,20 +215,23 @@ function drawAnimeEye(ctx, cx, cy, side, opts) {
   ctx.save();
   ctx.clip();
 
-  // 2. Iris ovalado con degradado de 4 paradas + media luna inferior + pupila índigo profundo
+  // 2. Iris ovalado de alto contraste: tercio superior profundo, centro saturado, media luna inferior luminosa
   const irY = eh * 0.04;
-  const irR = isMale ? 29 : 35;
-  const irH = isMale ? 32 : 42;
+  const irR = isMale ? 30 : 38;
+  const irH = isMale ? 33 : 46;
+  const lowerLight1 = isSapphire ? '#a6eeff' : mixHexCss(eye.glow, 0xffffff, 0.28);
+  const lowerLight2 = isSapphire ? '#d4f7ff' : mixHexCss(eye.glow, 0xffffff, 0.68);
 
   ctx.save();
   ctx.translate(0, irY);
   ctx.scale(1.0, irH / irR);
 
   const irisGrad = ctx.createLinearGradient(0, -irR, 0, irR);
-  irisGrad.addColorStop(0.0, hexToCss(eye.ring));
-  irisGrad.addColorStop(0.40, hexToCss(eye.iris));
-  irisGrad.addColorStop(0.76, hexToCss(eye.glow));
-  irisGrad.addColorStop(1.0, '#e2f8ff');
+  irisGrad.addColorStop(0.0, shadeHex(eye.ring, 0.72));
+  irisGrad.addColorStop(0.32, hexToCss(eye.ring));
+  irisGrad.addColorStop(0.54, hexToCss(eye.iris));
+  irisGrad.addColorStop(0.78, lowerLight1);
+  irisGrad.addColorStop(1.0, lowerLight2);
 
   ctx.beginPath();
   ctx.arc(0, 0, irR, 0, TAU);
@@ -226,114 +239,146 @@ function drawAnimeEye(ctx, cx, cy, side, opts) {
   ctx.fill();
 
   // Anillo limbal oscuro exterior
-  ctx.lineWidth = 3.6;
+  ctx.lineWidth = 3.8;
   ctx.strokeStyle = shadeHex(eye.ring, 0.55);
   ctx.stroke();
 
   // Micro-fibras radiales del iris
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
   ctx.lineWidth = 1.2;
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * TAU;
     ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * irR * 0.36, Math.sin(a) * irR * 0.36);
+    ctx.moveTo(Math.cos(a) * irR * 0.34, Math.sin(a) * irR * 0.34);
     ctx.lineTo(Math.cos(a) * irR * 0.88, Math.sin(a) * irR * 0.88);
     ctx.stroke();
   }
 
-  // Media luna luminosa inferior
-  const crescentGrad = ctx.createRadialGradient(0, irR * 0.46, 2, 0, irR * 0.46, irR * 0.60);
-  crescentGrad.addColorStop(0, 'rgba(238, 252, 255, 0.88)');
-  crescentGrad.addColorStop(0.6, 'rgba(188, 240, 255, 0.40)');
-  crescentGrad.addColorStop(1, 'rgba(188, 240, 255, 0.0)');
+  // Media luna luminosa marcada en tercio inferior (#a6eeff -> #d4f7ff en zafiro)
+  const crescentGrad = ctx.createLinearGradient(0, irR * 0.12, 0, irR * 0.92);
+  crescentGrad.addColorStop(0.0, 'rgba(166, 238, 255, 0.0)');
+  crescentGrad.addColorStop(0.45, isSapphire ? 'rgba(166, 238, 255, 0.82)' : 'rgba(255, 255, 255, 0.45)');
+  crescentGrad.addColorStop(1.0, isSapphire ? 'rgba(212, 247, 255, 0.96)' : 'rgba(255, 255, 255, 0.82)');
   ctx.fillStyle = crescentGrad;
   ctx.beginPath();
-  ctx.arc(0, irR * 0.42, irR * 0.54, 0, TAU);
+  ctx.arc(0, irR * 0.42, irR * 0.58, 0.08 * Math.PI, 0.92 * Math.PI);
+  ctx.quadraticCurveTo(0, irR * 0.64, -Math.cos(0.08 * Math.PI) * irR * 0.58, irR * 0.42 + Math.sin(0.08 * Math.PI) * irR * 0.58);
+  ctx.closePath();
   ctx.fill();
 
-  // Pupila índigo profundo
-  const pupilGrad = ctx.createRadialGradient(0, -irR * 0.04, 1, 0, -irR * 0.04, irR * 0.40);
-  pupilGrad.addColorStop(0, '#0c0a26');
-  pupilGrad.addColorStop(0.72, '#181542');
-  pupilGrad.addColorStop(1, 'rgba(24, 21, 66, 0.0)');
-  ctx.fillStyle = pupilGrad;
+  // Pupila más pequeña y nítida (irR * 0.31) en #0d1738 con sutil anillo luminoso
+  const pupilR = irR * 0.31;
   ctx.beginPath();
-  ctx.arc(0, -irR * 0.04, irR * 0.40, 0, TAU);
+  ctx.arc(0, -irR * 0.02, pupilR + 2.2, 0, TAU);
+  ctx.strokeStyle = isSapphire ? 'rgba(180, 238, 255, 0.62)' : 'rgba(255, 255, 255, 0.50)';
+  ctx.lineWidth = 2.0;
+  ctx.stroke();
+
+  ctx.fillStyle = '#0d1738';
+  ctx.beginPath();
+  ctx.arc(0, -irR * 0.02, pupilR, 0, TAU);
   ctx.fill();
 
   // Sombra sutil del párpado superior sobre el iris
-  const lidShadow = ctx.createLinearGradient(0, -irR, 0, -irR * 0.12);
-  lidShadow.addColorStop(0, 'rgba(24, 16, 48, 0.50)');
-  lidShadow.addColorStop(1, 'rgba(24, 16, 48, 0.0)');
+  const lidShadow = ctx.createLinearGradient(0, -irR, 0, -irR * 0.14);
+  lidShadow.addColorStop(0, 'rgba(20, 13, 30, 0.50)');
+  lidShadow.addColorStop(1, 'rgba(20, 13, 30, 0.0)');
   ctx.fillStyle = lidShadow;
   ctx.fillRect(-irR, -irR, irR * 2, irR);
 
   ctx.restore();
   ctx.restore(); // Fin clip de ojo
 
-  // 3. Pestaña superior gruesa curvada con rabillo exterior sutil
+  // 3. Pestaña superior gruesa negra/azul-noche (#140d1e) bien arqueada
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = '#1e1326';
-  ctx.lineWidth = isMale ? 6.6 : 9.2;
+  ctx.strokeStyle = '#140d1e';
+  ctx.lineWidth = isMale ? 7.5 : 11.0;
   ctx.beginPath();
-  ctx.moveTo(-ew * 0.94, eh * 0.14);
-  ctx.bezierCurveTo(-ew * 0.46, -eh * 0.92, ew * 0.48, -eh * 0.94, ew * 1.04, -eh * 0.08);
+  ctx.moveTo(-ew * 0.94, eh * 0.12);
+  ctx.bezierCurveTo(-ew * 0.46, -eh * 0.94, ew * 0.48, -eh * 0.94, ew * 1.03, -eh * 0.06);
   ctx.stroke();
 
   if (!isMale) {
-    // Rabillo exterior delicado
+    // 3 puntas/rabillos exteriores bien definidos en femenino
+    ctx.lineWidth = 4.4;
+    ctx.beginPath();
+    ctx.moveTo(ew * 0.80, -eh * 0.32);
+    ctx.quadraticCurveTo(ew * 1.02, -eh * 0.40, ew * 1.18, -eh * 0.54);
+    ctx.stroke();
+
     ctx.lineWidth = 3.8;
     ctx.beginPath();
-    ctx.moveTo(ew * 0.88, -eh * 0.22);
-    ctx.quadraticCurveTo(ew * 1.05, -eh * 0.30, ew * 1.18, -eh * 0.42);
+    ctx.moveTo(ew * 0.90, -eh * 0.17);
+    ctx.quadraticCurveTo(ew * 1.09, -eh * 0.22, ew * 1.24, -eh * 0.32);
     ctx.stroke();
 
     ctx.lineWidth = 3.0;
     ctx.beginPath();
-    ctx.moveTo(ew * 0.96, -eh * 0.08);
-    ctx.quadraticCurveTo(ew * 1.10, -eh * 0.14, ew * 1.20, -eh * 0.22);
+    ctx.moveTo(ew * 0.97, -eh * 0.04);
+    ctx.quadraticCurveTo(ew * 1.11, -eh * 0.07, ew * 1.21, -eh * 0.12);
+    ctx.stroke();
+  } else {
+    // 2 rabillos sutiles en masculino
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.moveTo(ew * 0.88, -eh * 0.18);
+    ctx.quadraticCurveTo(ew * 1.02, -eh * 0.23, ew * 1.12, -eh * 0.30);
+    ctx.stroke();
+
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(ew * 0.95, -eh * 0.06);
+    ctx.quadraticCurveTo(ew * 1.06, -eh * 0.09, ew * 1.14, -eh * 0.14);
     ctx.stroke();
   }
 
-  // Línea inferior sutil
-  ctx.strokeStyle = 'rgba(58, 36, 54, 0.45)';
-  ctx.lineWidth = 2.2;
+  // Línea inferior fina y sutil
+  ctx.strokeStyle = 'rgba(20, 13, 30, 0.42)';
+  ctx.lineWidth = 1.9;
   ctx.beginPath();
-  ctx.moveTo(-ew * 0.68, eh * 0.42);
+  ctx.moveTo(-ew * 0.68, eh * 0.44);
   ctx.quadraticCurveTo(0, eh * 0.68, ew * 0.68, eh * 0.38);
   ctx.stroke();
 
-  // Pliegue fino del párpado superior
+  // Línea fina de pliegue del párpado por encima
   ctx.strokeStyle = shadeHex(skinHex, 0.74);
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 2.0;
   ctx.beginPath();
   ctx.moveTo(-ew * 0.74, -eh * 0.90);
-  ctx.quadraticCurveTo(0, -eh * 1.22, ew * 0.78, -eh * 0.82);
+  ctx.quadraticCurveTo(0, -eh * 1.20, ew * 0.78, -eh * 0.82);
   ctx.stroke();
 
   ctx.restore(); // Fin transform simétrico scale(side, 1)
 
-  // Doble destello blanco nítido (catchlight grande arriba-izquierda + punto abajo-derecha)
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+  // 3 Reflejos blancos grandes y nítidos (dirección de luz consistente arriba-izq -> abajo-der)
+  // 1) Catchlight principal ovalado grande arriba-izquierda
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.99)';
   ctx.beginPath();
-  ctx.ellipse(-ew * 0.22, -eh * 0.24, isMale ? 7.5 : 9.5, isMale ? 6.2 : 8.2, -0.25, 0, TAU);
+  ctx.ellipse(-ew * 0.22, -eh * 0.22, isMale ? 9.5 : 12.5, isMale ? 8.0 : 10.8, -0.25, 0, TAU);
   ctx.fill();
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  // 2) Reflejo secundario mediano debajo/junto al principal
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
   ctx.beginPath();
-  ctx.arc(ew * 0.22, eh * 0.26, isMale ? 3.8 : 4.5, 0, TAU);
+  ctx.arc(-ew * 0.36, eh * 0.04, isMale ? 4.2 : 5.4, 0, TAU);
+  ctx.fill();
+
+  // 3) Puntito brillante nítido abajo-derecha sobre la media luna luminosa
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.97)';
+  ctx.beginPath();
+  ctx.arc(ew * 0.21, eh * 0.26, isMale ? 3.8 : 4.8, 0, TAU);
   ctx.fill();
 
   ctx.restore();
 }
 
 /**
- * Genera y cachea en memoria el atlas facial 1024x1024 (openMap) y mapa de parpadeo 512x512 (blinkMap)
- * con simetría especular exacta centrada en cx = 512.
+ * Genera y cachea en memoria el atlas facial (1024x1024 o 2048x2048 si highRes=true)
+ * y mapa de parpadeo (512x512 o 1024x1024) con simetría especular exacta centrada en cx = 512.
  *
  * @param {object} [options]
- * @returns {{ openMap: THREE.CanvasTexture, blinkMap: THREE.CanvasTexture }}
+ * @returns {{ openMap: THREE.CanvasTexture, blinkMap: THREE.CanvasTexture, eyeBoundsUV: typeof FACE_UV }}
  */
 export function createFaceTextureSet(options = {}) {
   const {
@@ -341,48 +386,48 @@ export function createFaceTextureSet(options = {}) {
     eye = { id: 'zafiro', iris: 0x2d78e6, ring: 0x164296, glow: 0x8ad6ff },
     hairColor = { id: 'rubio_miel', brow: 0x9c743a },
     archetype = 'female',
-    expression = 'gentle_smile'
+    expression = 'gentle_smile',
+    highRes = false
   } = options;
 
   const isMale = archetype === 'male';
-  const cacheKey = `${skin.id || skin.hex}|${eye.id || eye.iris}|${hairColor.id || hairColor.brow}|${archetype}|${expression}`;
+  const resTag = highRes ? '2k' : '1k';
+  const cacheKey = `${skin.id || skin.hex}|${eye.id || eye.iris}|${hairColor.id || hairColor.brow}|${archetype}|${expression}|${resTag}`;
   const cached = _faceTexCache.get(cacheKey);
   if (cached) return cached;
 
-  const size = 1024;
+  const size = highRes ? 2048 : 1024;
+  const scale = highRes ? 2 : 1;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
 
   const skinCss = hexToCss(skin.hex);
+
+  ctx.save();
+  ctx.scale(scale, scale);
+
   ctx.fillStyle = skinCss;
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, 1024, 1024);
 
   // Degradado sutil cálido simétrico en el rostro frontal
   const warmGlow = ctx.createRadialGradient(512, 540, 60, 512, 540, 400);
   warmGlow.addColorStop(0, 'rgba(255, 242, 234, 0.14)');
   warmGlow.addColorStop(1, 'rgba(225, 165, 168, 0.0)');
   ctx.fillStyle = warmGlow;
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, 1024, 1024);
 
-  // Rubor melocotón-rosado suave simétrico en mejillas (315, 602) y (709, 602)
+  // Rubor: óvalo rosado suave limpio (#ff8fb0) difuminado en ambas mejillas
   for (const cx of [315, 709]) {
-    const g = ctx.createRadialGradient(cx, 602, 6, cx, 602, isMale ? 56 : 74);
-    g.addColorStop(0, isMale ? 'rgba(232, 146, 152, 0.20)' : 'rgba(246, 152, 170, 0.36)');
-    g.addColorStop(0.55, isMale ? 'rgba(232, 146, 152, 0.07)' : 'rgba(246, 152, 170, 0.15)');
-    g.addColorStop(1, 'rgba(246, 152, 170, 0.0)');
+    const g = ctx.createRadialGradient(cx, 602, 4, cx, 602, isMale ? 52 : 70);
+    g.addColorStop(0, isMale ? 'rgba(255, 143, 176, 0.16)' : 'rgba(255, 143, 176, 0.34)');
+    g.addColorStop(0.55, isMale ? 'rgba(255, 143, 176, 0.06)' : 'rgba(255, 143, 176, 0.14)');
+    g.addColorStop(1, 'rgba(255, 143, 176, 0.0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.ellipse(cx, 602, 76, 48, 0, 0, TAU);
+    ctx.ellipse(cx, 602, 72, 44, 0, 0, TAU);
     ctx.fill();
-
-    if (!isMale) {
-      ctx.fillStyle = 'rgba(255, 248, 250, 0.30)';
-      ctx.beginPath();
-      ctx.ellipse(cx + (cx < 512 ? 8 : -8), 594, 8, 4, 0, 0, TAU);
-      ctx.fill();
-    }
   }
 
   // Ojos simétricos exactamente en (384, 525) [u = 0.375, v = 0.487] y (640, 525) [u = 0.625, v = 0.487]
@@ -401,65 +446,65 @@ export function createFaceTextureSet(options = {}) {
     ctx.stroke();
   }
 
-  // Pequeño punto cálido bajo la punta de la nariz en (512, 606) sin líneas negras duras
-  const noseShade = ctx.createRadialGradient(512, 606, 1, 512, 606, 13);
-  noseShade.addColorStop(0, shadeHex(skin.hex, 0.85));
-  noseShade.addColorStop(0.55, shadeHex(skin.hex, 0.92));
-  noseShade.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+  // Nariz minimalista: diminuta coma/punto de sombra melocotón cálida en (512, 606)
+  const noseShade = ctx.createRadialGradient(512, 606, 0.5, 512, 606, 8);
+  noseShade.addColorStop(0, 'rgba(224, 152, 128, 0.44)');
+  noseShade.addColorStop(0.6, 'rgba(232, 168, 142, 0.16)');
+  noseShade.addColorStop(1, 'rgba(232, 168, 142, 0.0)');
   ctx.fillStyle = noseShade;
   ctx.beginPath();
-  ctx.ellipse(512, 606, 12, 7, 0, 0, TAU);
+  ctx.ellipse(512, 606, 6.5, 4.0, 0.12, 0, TAU);
   ctx.fill();
 
-  // Labios delicados sonrientes en cy = 678 (+-36px) con gloss inferior suave
+  // Boca minimalista: línea corta, fina y dulce sonriente en marrón-rosado suave con toque coral pálido inferior
   const lipY = 678;
-  const lipW = 36;
+  const lipW = isMale ? 24 : 26;
   ctx.lineCap = 'round';
 
   if (!isMale) {
-    const lipGrad = ctx.createLinearGradient(512, lipY - 2, 512, lipY + 18);
-    lipGrad.addColorStop(0, hexToCss(skin.lip));
-    lipGrad.addColorStop(1, 'rgba(244, 150, 174, 0.12)');
-    ctx.fillStyle = lipGrad;
+    const coralGrad = ctx.createRadialGradient(512, lipY + 7, 1, 512, lipY + 7, 16);
+    coralGrad.addColorStop(0, 'rgba(255, 176, 162, 0.46)');
+    coralGrad.addColorStop(0.65, 'rgba(255, 184, 170, 0.18)');
+    coralGrad.addColorStop(1, 'rgba(255, 184, 170, 0.0)');
+    ctx.fillStyle = coralGrad;
     ctx.beginPath();
-    ctx.moveTo(512 - lipW * 0.72, lipY + 2);
-    ctx.quadraticCurveTo(512, lipY + 19, 512 + lipW * 0.72, lipY + 2);
-    ctx.quadraticCurveTo(512, lipY + 5, 512 - lipW * 0.72, lipY + 2);
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(255, 242, 246, 0.62)';
-    ctx.beginPath();
-    ctx.ellipse(512, lipY + 9, 10, 3.0, 0, 0, TAU);
+    ctx.ellipse(512, lipY + 7, 15, 5.5, 0, 0, TAU);
     ctx.fill();
   }
 
-  ctx.strokeStyle = shadeHex(skin.lip, isMale ? 0.72 : 0.78);
-  ctx.lineWidth = isMale ? 3.0 : 3.2;
+  ctx.strokeStyle = isMale ? '#9c6268' : '#a8626c';
+  ctx.lineWidth = isMale ? 2.4 : 2.6;
   ctx.beginPath();
   ctx.moveTo(512 - lipW, lipY - 2);
-  ctx.quadraticCurveTo(512 - lipW * 0.35, lipY + 4, 512, lipY + 2);
-  ctx.quadraticCurveTo(512 + lipW * 0.35, lipY + 4, 512 + lipW, lipY - 2);
+  ctx.quadraticCurveTo(512, lipY + 4.5, 512 + lipW, lipY - 2);
   ctx.stroke();
+
+  ctx.restore();
 
   const openMap = new THREE.CanvasTexture(canvas);
   openMap.colorSpace = THREE.SRGBColorSpace;
   openMap.anisotropy = 4;
   openMap.needsUpdate = true;
 
-  // Textura blinkMap 512x512 con pestañas cerradas estrictamente simétricas en (192, 262.5) y (320, 262.5)
-  const bSize = 512;
+  // Textura blinkMap (512x512 o 1024x1024) con pestañas cerradas estrictamente simétricas en (192, 262.5) y (320, 262.5)
+  const bSize = highRes ? 1024 : 512;
+  const bScale = highRes ? 2 : 1;
   const bCanvas = document.createElement('canvas');
   bCanvas.width = bSize;
   bCanvas.height = bSize;
   const bCtx = bCanvas.getContext('2d');
+
+  bCtx.save();
+  bCtx.scale(bScale, bScale);
+
   bCtx.fillStyle = skinCss;
-  bCtx.fillRect(0, 0, bSize, bSize);
+  bCtx.fillRect(0, 0, 512, 512);
 
   const bWarmGlow = bCtx.createRadialGradient(256, 270, 30, 256, 270, 200);
   bWarmGlow.addColorStop(0, 'rgba(255, 242, 234, 0.14)');
   bWarmGlow.addColorStop(1, 'rgba(225, 165, 168, 0.0)');
   bCtx.fillStyle = bWarmGlow;
-  bCtx.fillRect(0, 0, bSize, bSize);
+  bCtx.fillRect(0, 0, 512, 512);
 
   for (const [ex, side] of [[192, -1], [320, 1]]) {
     const ey = 262.5;
@@ -476,30 +521,32 @@ export function createFaceTextureSet(options = {}) {
     bCtx.stroke();
 
     // Curva simétrica de pestañas cerradas de ex - 28 a ex + 28
-    bCtx.strokeStyle = '#1e1326';
+    bCtx.strokeStyle = '#140d1e';
     bCtx.lineCap = 'round';
-    bCtx.lineWidth = isMale ? 3.8 : 4.8;
+    bCtx.lineWidth = isMale ? 4.0 : 5.2;
     bCtx.beginPath();
     bCtx.moveTo(-28, 1);
     bCtx.bezierCurveTo(-12, 11, 12, 11, 28, 1);
     bCtx.stroke();
 
     if (!isMale) {
-      bCtx.lineWidth = 2.2;
+      bCtx.lineWidth = 2.4;
       bCtx.beginPath();
       bCtx.moveTo(24, 2);
-      bCtx.lineTo(32, -2);
+      bCtx.lineTo(33, -3);
       bCtx.stroke();
     }
 
     bCtx.restore();
   }
 
+  bCtx.restore();
+
   const blinkMap = new THREE.CanvasTexture(bCanvas);
   blinkMap.colorSpace = THREE.SRGBColorSpace;
   blinkMap.needsUpdate = true;
 
-  const entry = { openMap, blinkMap };
+  const entry = { openMap, blinkMap, eyeBoundsUV: FACE_UV };
   _faceTexCache.set(cacheKey, entry);
   return entry;
 }
@@ -519,9 +566,9 @@ export function createHairStrandGeometry(curvePoints, widthProfile, thicknessPro
     segments = 16,
     swayMax = 1.0,
     phase = 0.0,
-    rootTint = 0xe6d4be,
+    rootTint = 0xe8cf9c,
     midTint = 0xffffff,
-    tipTint = 0xfff8ea,
+    tipTint = 0xfff6dc,
     outwardHint = null
   } = options;
 
@@ -584,7 +631,7 @@ export function createHairStrandGeometry(curvePoints, widthProfile, thicknessPro
       _tmpC.copy(_midCol).lerp(_tipCol, (t - 0.45) / 0.55);
     }
 
-    const swayW = Math.pow(t, 1.35) * swayMax;
+    const swayW = clamp01(Math.pow(t, 1.35) * swayMax);
     const ringOffsets = [
       [-w, 0.0, 0.0],
       [0.0, h, 0.25],
@@ -661,7 +708,7 @@ export function createHairStrandGeometry(curvePoints, widthProfile, thicknessPro
  * Construye una base craneal orgánica ceñida que despeja la frente por encima de las cejas
  * (y >= +0.052m en +Z), cubre coronilla (+1.5 a 2.2 cm), sienes y nuca sin costuras.
  */
-function createScalpCapGeometry(isMale, rootTint = 0xdec8b0, midTint = 0xffffff) {
+function createScalpCapGeometry(isMale, rootTint = 0xe8cf9c, midTint = 0xffffff) {
   const rx = isMale ? 0.129 : 0.125;
   const ry = isMale ? 0.148 : 0.142;
   const rz = isMale ? 0.132 : 0.128;
@@ -766,9 +813,9 @@ export function createHairMantleGeometry(options = {}) {
     flareZ = 0.056,
     swayMax = 0.95,
     phase = 0.4,
-    rootTint = 0xe6d4be,
+    rootTint = 0xe8cf9c,
     midTint = 0xffffff,
-    tipTint = 0xfff8ea
+    tipTint = 0xfff6dc
   } = options;
 
   const stride = cols + 1;
@@ -844,7 +891,7 @@ export function createHairMantleGeometry(options = {}) {
       colors[innerIdx * 3 + 1] = _tmpC.g * 0.94;
       colors[innerIdx * 3 + 2] = _tmpC.b * 0.94;
 
-      const swayW = Math.pow(t, 1.35) * swayMax;
+      const swayW = clamp01(Math.pow(t, 1.35) * swayMax);
       const strandP = phase + Math.sin(u * Math.PI * 3.0) * 0.35;
       swayArr[outerIdx] = swayW;
       swayArr[innerIdx] = swayW;
@@ -973,9 +1020,9 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
   };
 
   // Gradiente luminoso raíz cálida -> cuerpo -> puntas sedosas (luminancia mínima >= 0.78)
-  const rootTint = 0xe6d4be;
+  const rootTint = 0xe8cf9c;
   const midTint = 0xffffff;
-  const tipTint = 0xfff8ea;
+  const tipTint = 0xfff6dc;
 
   // Normaliza alias entre Biblia de Arte y CatalogData
   let normalized = styleId;
@@ -1020,68 +1067,84 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       hairMat
     );
 
-    // 10 mechones planos/suaves de flequillo abrazando la frente (sin efecto erizo)
-    const bangCount = 10;
-    for (let i = 0; i < bangCount; i++) {
-      const k = i / (bangCount - 1);
-      const x0 = -0.088 + k * 0.176;
-      const sweepX = isSwept ? 0.030 : (x0 >= 0 ? 0.012 : -0.012);
-      const drop = isSwept ? 0.020 + k * 0.014 : 0.032 + (i % 3) * 0.010;
-      const tipX = x0 * 1.02 + sweepX;
-      const tipY = 0.056 - drop;
-      const zMid = Math.sqrt(Math.max(0.01, 1.0 - Math.min(0.85, Math.pow(x0 / 0.128, 2)))) * 0.130;
+    // 9 mechones/picos ANCHOS y limpios (cuñas en S suave asimétrica, nunca púas finas)
+    const maleBangSpecs = isSwept
+      ? [
+          { x0: -0.078, sweep: 0.036, drop: 0.024, w0: 0.038, w1: 0.008 },
+          { x0: -0.042, sweep: 0.044, drop: 0.030, w0: 0.042, w1: 0.008 },
+          { x0: -0.004, sweep: 0.046, drop: 0.034, w0: 0.044, w1: 0.008 },
+          { x0: 0.036, sweep: 0.040, drop: 0.032, w0: 0.042, w1: 0.008 },
+          { x0: 0.074, sweep: 0.030, drop: 0.026, w0: 0.038, w1: 0.007 }
+        ]
+      : [
+          { x0: -0.076, sweep: -0.018, drop: 0.034, w0: 0.038, w1: 0.008 },
+          { x0: -0.040, sweep: -0.022, drop: 0.040, w0: 0.042, w1: 0.008 },
+          { x0: -0.004, sweep: 0.024, drop: 0.042, w0: 0.044, w1: 0.008 },
+          { x0: 0.034, sweep: 0.024, drop: 0.038, w0: 0.042, w1: 0.008 },
+          { x0: 0.072, sweep: 0.018, drop: 0.032, w0: 0.038, w1: 0.007 }
+        ];
+
+    for (let i = 0; i < maleBangSpecs.length; i++) {
+      const b = maleBangSpecs[i];
+      const zMid = Math.sqrt(Math.max(0.01, 1.0 - Math.min(0.85, Math.pow(b.x0 / 0.128, 2)))) * 0.130;
       strand(
         [
-          [x0 * 0.72, 0.132, 0.044],
-          [x0 * 0.96, 0.106, zMid * 0.86],
-          [x0 + sweepX * 0.5, 0.076 - drop * 0.35, zMid * 0.98],
-          [tipX, tipY, zMid * 0.92]
+          [b.x0 * 0.68, 0.138, 0.040],
+          [b.x0 * 0.94 + b.sweep * 0.25, 0.112, zMid * 0.88],
+          [b.x0 + b.sweep * 0.72, 0.078 - b.drop * 0.38, zMid * 0.98],
+          [b.x0 * 1.02 + b.sweep, 0.056 - b.drop, zMid * 0.90]
         ],
-        0.028,
-        0.007,
-        0.009,
-        0.003,
-        12,
+        b.w0,
+        b.w1,
+        0.011,
+        0.004,
+        14,
         0.16,
-        i * 0.61,
-        [x0 * 0.4, 0.35, 0.90]
+        i * 0.65,
+        [b.x0 * 0.35, 0.35, 0.90]
       );
     }
 
-    // Capas superiores suaves hacia coronilla y nuca (pegadas al cráneo)
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 5 - 0.5) * 1.55;
-      const sx = Math.sin(a);
-      const cz = -Math.cos(a * 0.55);
+    // 4 cuñas superiores/posteriores en S suave desde la coronilla hacia los laterales y nuca
+    const crownWedges = [
+      { a: -0.78, w0: 0.038, w1: 0.009, swayX: -0.014 },
+      { a: -0.26, w0: 0.042, w1: 0.009, swayX: -0.008 },
+      { a: 0.26, w0: 0.042, w1: 0.009, swayX: 0.008 },
+      { a: 0.78, w0: 0.038, w1: 0.009, swayX: 0.014 }
+    ];
+    for (let i = 0; i < crownWedges.length; i++) {
+      const cw = crownWedges[i];
+      const sx = Math.sin(cw.a);
+      const cz = -Math.cos(cw.a * 0.60);
       strand(
         [
-          [sx * 0.045, 0.144, 0.004],
-          [sx * 0.090, 0.132, cz * 0.068],
-          [sx * 0.112, 0.068, cz * 0.118],
-          [sx * 0.105, -0.035, cz * 0.124]
+          [sx * 0.042, 0.146, 0.006],
+          [sx * 0.092 + cw.swayX * 0.4, 0.130, cz * 0.074],
+          [sx * 0.114 - cw.swayX * 0.3, 0.062, cz * 0.120],
+          [sx * 0.106 + cw.swayX, -0.038, cz * 0.124]
         ],
-        0.036,
-        0.010,
-        0.010,
-        0.003,
-        12,
+        cw.w0,
+        cw.w1,
+        0.012,
+        0.004,
+        14,
         0.18,
-        2.5 + i * 0.55,
-        [sx * 0.65, 0.45, cz * 0.65]
+        2.4 + i * 0.65,
+        [sx * 0.65, 0.42, cz * 0.65]
       );
     }
 
-    // Patillas suaves enmarcando sienes
+    // 2 patillas definidas enmarcando sienes
     for (const s of [-1, 1]) {
       strand(
         [
           [s * 0.108, 0.064, 0.026],
           [s * 0.124, 0.012, 0.022],
-          [s * 0.118, -0.045, 0.012]
+          [s * 0.118, -0.046, 0.012]
         ],
-        0.024,
+        0.025,
         0.006,
-        0.009,
+        0.010,
         0.003,
         10,
         0.14,
@@ -1095,50 +1158,48 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     return { group, crownAnchorY: 0.146, geometries };
   }
 
-  // 7 mechones anchos arqueados partidos lateralmente (siempre sobre ojos, enmarcando mejillas)
+  // 5 mechones anchos limpios partidos lateralmente (siempre despejando ojos, enmarcando sienes)
   const archedPartedBangs = () => {
     const specs = [
-      { side: -1, xTop: -0.014, xArch: -0.072, yArch: 0.088, xEnd: -0.114, yEnd: -0.065, zEnd: 0.070, w0: 0.036 },
-      { side: -1, xTop: -0.026, xArch: -0.094, yArch: 0.072, xEnd: -0.126, yEnd: -0.108, zEnd: 0.056, w0: 0.034 },
-      { side: -1, xTop: -0.038, xArch: -0.110, yArch: 0.054, xEnd: -0.130, yEnd: -0.142, zEnd: 0.038, w0: 0.032 },
-      { side: 1, xTop: 0.006, xArch: 0.058, yArch: 0.098, xEnd: 0.104, yEnd: -0.048, zEnd: 0.078, w0: 0.034 },
-      { side: 1, xTop: 0.018, xArch: 0.078, yArch: 0.084, xEnd: 0.118, yEnd: -0.082, zEnd: 0.066, w0: 0.036 },
-      { side: 1, xTop: 0.030, xArch: 0.098, yArch: 0.068, xEnd: 0.128, yEnd: -0.120, zEnd: 0.052, w0: 0.034 },
-      { side: 1, xTop: 0.042, xArch: 0.112, yArch: 0.050, xEnd: 0.132, yEnd: -0.148, zEnd: 0.034, w0: 0.030 }
+      { side: -1, xTop: -0.012, xArch: -0.078, yArch: 0.088, xEnd: -0.122, yEnd: -0.068, zEnd: 0.068, w0: 0.046, w1: 0.007 },
+      { side: -1, xTop: -0.032, xArch: -0.106, yArch: 0.062, xEnd: -0.132, yEnd: -0.118, zEnd: 0.042, w0: 0.042, w1: 0.007 },
+      { side: 1, xTop: 0.006, xArch: 0.068, yArch: 0.094, xEnd: 0.114, yEnd: -0.052, zEnd: 0.074, w0: 0.046, w1: 0.008 },
+      { side: 1, xTop: 0.022, xArch: 0.092, yArch: 0.076, xEnd: 0.128, yEnd: -0.096, zEnd: 0.058, w0: 0.044, w1: 0.007 },
+      { side: 1, xTop: 0.038, xArch: 0.112, yArch: 0.052, xEnd: 0.134, yEnd: -0.136, zEnd: 0.036, w0: 0.042, w1: 0.007 }
     ];
     for (let i = 0; i < specs.length; i++) {
       const b = specs[i];
       strand(
         [
-          [b.xTop, 0.138, 0.048],
-          [b.xArch * 0.72, 0.114, 0.104],
-          [b.xArch, b.yArch, 0.106],
+          [b.xTop, 0.140, 0.044],
+          [b.xArch * 0.70, 0.114, 0.102],
+          [b.xArch, b.yArch, 0.100],
           [b.xEnd, b.yEnd, b.zEnd]
         ],
         b.w0,
-        0.007,
-        0.011,
+        b.w1,
+        0.012,
         0.003,
         14,
-        0.28,
+        0.26,
         i * 0.77,
-        [b.side * 0.55, 0.20, 0.80]
+        [b.side * 0.55, 0.22, 0.80]
       );
     }
   };
 
   if (normalized === 'princess_imperial_waves') {
-    // 1. Manto trasero continuo (34x22 con forro interior y 9 puntas redondeadas conectadas)
+    // 1. Manto trasero base continuo limpio y ceñido
     addMesh(
       createHairMantleGeometry({
         cols: 34,
         rows: 22,
         yTop: 0.095,
-        yBot: -0.60,
+        yBot: -0.58,
         spanAngle: Math.PI * 1.12,
-        flareX: 0.094,
-        flareZ: 0.058,
-        swayMax: 0.95,
+        flareX: 0.086,
+        flareZ: 0.052,
+        swayMax: 0.92,
         phase: 0.4,
         rootTint,
         midTint,
@@ -1148,61 +1209,69 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       true
     );
 
-    // 2. 7 mechones anchos arqueados partidos lateralmente sobre la frente
-    archedPartedBangs();
-
-    // 3. 4 mechones anchos ondulados cayendo suavemente delante de hombros y pecho
-    for (const s of [-1, 1]) {
+    // 2. Exactamente 14 mechones grandes en forma de S (cintas anchas w0: 0.044–0.056, puntas w1: 0.006–0.008)
+    // 2a. 4 mechones anchos curvos de flequillo enmarcando frente y sienes sin cubrir ojos
+    const princessBangs = [
+      { side: -1, xTop: -0.012, x1: -0.064, y1: 0.112, z1: 0.100, x2: -0.104, y2: 0.046, z2: 0.096, xEnd: -0.124, yEnd: -0.072, zEnd: 0.066, w0: 0.046, w1: 0.007 },
+      { side: -1, xTop: -0.030, x1: -0.092, y1: 0.096, z1: 0.088, x2: -0.124, y2: 0.014, z2: 0.072, xEnd: -0.132, yEnd: -0.118, zEnd: 0.040, w0: 0.044, w1: 0.006 },
+      { side: 1, xTop: 0.006, x1: 0.062, y1: 0.114, z1: 0.102, x2: 0.102, y2: 0.048, z2: 0.098, xEnd: 0.122, yEnd: -0.066, zEnd: 0.068, w0: 0.046, w1: 0.007 },
+      { side: 1, xTop: 0.024, x1: 0.090, y1: 0.098, z1: 0.090, x2: 0.124, y2: 0.016, z2: 0.074, xEnd: 0.132, yEnd: -0.114, zEnd: 0.040, w0: 0.044, w1: 0.006 }
+    ];
+    for (let i = 0; i < princessBangs.length; i++) {
+      const b = princessBangs[i];
       strand(
         [
-          [s * 0.106, 0.068, 0.030],
-          [s * 0.136, -0.055, 0.072],
-          [s * 0.128, -0.205, 0.106],
-          [s * 0.144, -0.350, 0.114],
-          [s * 0.130, -0.475, 0.102]
+          [b.xTop, 0.142, 0.042],
+          [b.x1, b.y1, b.z1],
+          [b.x2, b.y2, b.z2],
+          [b.xEnd, b.yEnd, b.zEnd]
         ],
-        0.036,
-        0.009,
+        b.w0,
+        b.w1,
         0.013,
-        0.004,
-        18,
-        0.82,
-        1.2 * s,
-        [s * 0.58, 0.04, 0.80]
-      );
-      strand(
-        [
-          [s * 0.114, 0.048, -0.006],
-          [s * 0.150, -0.085, 0.048],
-          [s * 0.144, -0.245, 0.088],
-          [s * 0.160, -0.395, 0.092],
-          [s * 0.146, -0.525, 0.082]
-        ],
-        0.034,
-        0.008,
-        0.012,
         0.003,
-        18,
-        0.88,
-        2.6 * s,
-        [s * 0.72, 0.02, 0.68]
+        16,
+        0.26,
+        i * 0.72,
+        [b.side * 0.55, 0.20, 0.80]
       );
     }
 
-    // 4. 7 mechones anchos de relieve ceñidos +0.009-0.013m fuera del manto
-    const reliefCount = 7;
-    const spanAngle = Math.PI * 1.12;
-    const flareX = 0.094;
-    const flareZ = 0.058;
-    const tNodes = [0.04, 0.28, 0.54, 0.78, 0.98];
+    // 2b. 2 mechones laterales grandes en S (izq/der) delante de hombros y pecho
+    for (const s of [-1, 1]) {
+      strand(
+        [
+          [s * 0.110, 0.068, 0.028],
+          [s * 0.144, -0.062, 0.074],
+          [s * 0.124, -0.218, 0.112],
+          [s * 0.158, -0.372, 0.120],
+          [s * 0.134, -0.512, 0.104]
+        ],
+        0.048,
+        0.007,
+        0.015,
+        0.004,
+        20,
+        0.85,
+        1.3 * s,
+        [s * 0.60, 0.04, 0.79]
+      );
+    }
 
-    for (let i = 0; i < reliefCount; i++) {
-      const u = (i + 0.5) / reliefCount;
-      const ang = Math.PI + (u - 0.5) * spanAngle * 0.90;
+    // 2c. 8 mechones traseros grandes en S en cascada elegante hasta debajo de la cintura (yBot ~ -0.60)
+    const backStrandCount = 8;
+    const spanAngle = Math.PI * 1.12;
+    const flareX = 0.088;
+    const flareZ = 0.054;
+    const tNodes = [0.04, 0.28, 0.54, 0.78, 1.0];
+
+    for (let i = 0; i < backStrandCount; i++) {
+      const u = (i + 0.5) / backStrandCount;
+      const ang = Math.PI + (u - 0.5) * spanAngle * 0.92;
       const sx = Math.sin(ang);
       const sz = Math.cos(ang);
-      const sideArch = 1.0 - 0.18 * Math.pow(2.0 * u - 1.0, 2.0);
-      const offsetOut = 0.010 + (i % 2) * 0.0025;
+      const sideArch = 1.0 - 0.16 * Math.pow(2.0 * u - 1.0, 2.0);
+      const offsetOut = 0.011 + (i % 2) * 0.003;
       const pts = [];
 
       for (let k = 0; k < tNodes.length; k++) {
@@ -1210,9 +1279,9 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
         const rx = 0.118 + smoothstep(0.0, 0.55, t) * (flareX * 0.62) + smoothstep(0.45, 1.0, t) * (flareX * 0.38);
         const rz = 0.122 + smoothstep(0.0, 0.70, t) * flareZ;
         const zBias = -0.008 - smoothstep(0.08, 0.95, t) * 0.052;
-        const sWaveZ = Math.sin(t * Math.PI * 2.2 - 0.35) * 0.020 * smoothstep(0.08, 0.92, t);
-        const sWaveX = Math.sin(t * Math.PI * 1.8) * 0.012 * t * Math.sin(u * Math.PI);
-        const y = 0.095 + (-0.60 - 0.095) * t * sideArch;
+        const sWaveZ = Math.sin(t * Math.PI * 2.2 - 0.35) * 0.026 * smoothstep(0.06, 0.92, t);
+        const sWaveX = Math.sin(t * Math.PI * 1.9 + (i % 2) * 0.30) * 0.016 * t * Math.sin(u * Math.PI);
+        const y = 0.095 + (-0.605 - 0.095) * t * sideArch;
         pts.push([
           sx * (rx + offsetOut) + sWaveX,
           y,
@@ -1220,15 +1289,17 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
         ]);
       }
 
+      const w0 = i === 3 || i === 4 ? 0.056 : (i === 2 || i === 5 ? 0.054 : 0.050);
+      const w1 = i % 2 === 0 ? 0.007 : 0.008;
       strand(
         pts,
-        0.046,
-        0.013,
-        0.013,
+        w0,
+        w1,
+        0.015,
         0.004,
-        20,
+        22,
         0.95,
-        0.5 + i * 0.65,
+        0.4 + i * 0.68,
         [sx, 0.06, sz]
       );
     }
@@ -1258,7 +1329,7 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       hairMat
     );
 
-    // Barridos laterales cohesivos subiendo hacia el moño
+    // Barridos laterales anchos y limpios subiendo hacia el moño
     for (const s of [-1, 1]) {
       strand(
         [
@@ -1266,9 +1337,9 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
           [s * 0.122, -0.025, 0.044],
           [s * 0.108, -0.105, 0.036]
         ],
-        0.020,
-        0.005,
-        0.008,
+        0.024,
+        0.006,
+        0.009,
         0.003,
         10,
         0.42,
@@ -1281,8 +1352,8 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
           [s * 0.096, 0.112, -0.052],
           [s * 0.034, 0.152, -0.088]
         ],
-        0.038,
-        0.018,
+        0.042,
+        0.016,
         0.014,
         0.007,
         12,
@@ -1292,7 +1363,7 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       );
     }
 
-    // Núcleo sólido del moño alto + 8 cintas trenzadas envolventes sin torsión
+    // Núcleo sólido del moño alto + 6 cintas anchas limpias envolventes para lineart
     const bunGeo = new THREE.SphereGeometry(0.066, 22, 16);
     bunGeo.scale(1.04, 0.88, 1.0);
     bunGeo.translate(0, 0.172, -0.088);
@@ -1313,8 +1384,8 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     initCharacterVertexAttributes(bunGeo, 0.04, 0);
     addMesh(bunGeo, hairMat);
 
-    for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * TAU;
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * TAU;
       const r0 = 0.056;
       const r1 = 0.070;
       strand(
@@ -1324,13 +1395,13 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
           [Math.cos(a + 1.75) * r0 * 0.78, 0.208, -0.088 + Math.sin(a + 1.75) * r0 * 0.78],
           [Math.cos(a + 2.55) * 0.024, 0.220, -0.088 + Math.sin(a + 2.55) * 0.024]
         ],
-        0.032,
-        0.012,
-        0.013,
-        0.005,
+        0.040,
+        0.014,
+        0.014,
+        0.006,
         12,
         0.06,
-        k * 0.78,
+        k * 1.04,
         [Math.cos(a + 0.9), 0.35, Math.sin(a + 0.9)]
       );
     }
@@ -1366,7 +1437,7 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       true
     );
 
-    // Bandas laterales semirrecogidas hacia el pasador trasero + mechones frontales suaves
+    // Bandas laterales anchas semirrecogidas hacia el pasador trasero + mechones frontales en S
     for (const s of [-1, 1]) {
       strand(
         [
@@ -1375,9 +1446,9 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
           [s * 0.058, 0.018, -0.136],
           [0, 0.012, -0.148]
         ],
-        0.034,
+        0.042,
         0.014,
-        0.013,
+        0.014,
         0.006,
         12,
         0.12,
@@ -1387,37 +1458,38 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       strand(
         [
           [s * 0.108, 0.054, 0.038],
-          [s * 0.136, -0.055, 0.058],
-          [s * 0.128, -0.185, 0.068]
+          [s * 0.138, -0.055, 0.062],
+          [s * 0.124, -0.145, 0.078],
+          [s * 0.136, -0.215, 0.072]
         ],
-        0.030,
+        0.042,
         0.007,
-        0.011,
-        0.003,
-        12,
+        0.013,
+        0.004,
+        14,
         0.60,
         2.4 + s,
         [s * 0.65, 0.05, 0.75]
       );
     }
 
-    // 5 mechones anchos de relieve sobre la cascada trasera
+    // 5 mechones anchos limpios en S sobre la cascada trasera
     for (let i = 0; i < 5; i++) {
       const u = (i + 0.5) / 5;
       const ang = Math.PI + (u - 0.5) * Math.PI * 0.84;
       const sx = Math.sin(ang);
       const sz = Math.cos(ang);
-      const wave = Math.sin(i * 1.7) * 0.015;
+      const wave = Math.sin(i * 1.7) * 0.016;
       strand(
         [
           [sx * 0.124, 0.058, sz * 0.126 - 0.010],
           [sx * 0.146, -0.065, sz * 0.150 - 0.020],
           [sx * 0.162 + wave, -0.205, sz * 0.168 - 0.032],
-          [sx * 0.156 - wave * 0.5, -0.328, sz * 0.162 - 0.038]
+          [sx * 0.156 - wave * 0.6, -0.335, sz * 0.162 - 0.038]
         ],
-        0.044,
-        0.012,
-        0.012,
+        0.050,
+        0.009,
+        0.014,
         0.004,
         16,
         0.74,
@@ -1463,9 +1535,9 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
           [s * 0.122, -0.032, 0.048],
           [s * 0.110, -0.128, 0.054]
         ],
-        0.022,
-        0.005,
-        0.009,
+        0.026,
+        0.006,
+        0.010,
         0.003,
         10,
         0.42,
@@ -1480,28 +1552,28 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     const claspGem = addMesh(new THREE.OctahedronGeometry(0.016, 0), gemMat);
     claspGem.position.set(0, 0.128, -0.148);
 
-    // 12 mechones anchos cohesivos formando la cascada de la coleta alta
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * TAU;
+    // 8 mechones anchos limpios en S formando la cascada de la coleta alta
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU;
       const sx = Math.cos(a) * 0.026;
       const sy = Math.sin(a) * 0.022;
-      const outX = Math.cos(a) * 0.082;
+      const outX = Math.cos(a) * 0.084;
       const outZ = -0.195 - Math.abs(Math.sin(a)) * 0.028;
       strand(
         [
           [sx * 0.5, 0.118 + sy * 0.4, -0.120],
           [outX * 0.65, 0.085 + sy * 0.7, outZ],
-          [outX * 1.05, -0.115, outZ - 0.022],
-          [outX * 0.86, -0.325, outZ + 0.012],
-          [outX * 0.62, -0.475, outZ + 0.022]
+          [outX * 1.06, -0.115, outZ - 0.026],
+          [outX * 0.84, -0.325, outZ + 0.016],
+          [outX * 0.62, -0.480, outZ + 0.024]
         ],
-        0.040,
-        0.010,
-        0.014,
+        0.048,
+        0.009,
+        0.015,
         0.004,
         18,
         0.96,
-        i * 0.52,
+        i * 0.78,
         [Math.cos(a) * 0.65, 0.15, -0.75]
       );
     }
@@ -1528,8 +1600,8 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     hairMat
   );
 
-  for (let i = 0; i < 6; i++) {
-    const u = i / 5;
+  for (let i = 0; i < 4; i++) {
+    const u = i / 3;
     const ang = Math.PI * (0.64 + u * 0.72);
     const sx = Math.sin(ang);
     const sz = Math.cos(ang);
@@ -1539,13 +1611,13 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
         [sx * 0.126 + 0.036, -0.025, sz * 0.128 - 0.012],
         [0.106 + u * 0.024, -0.105, -0.022 + u * 0.052]
       ],
-      0.038,
+      0.046,
       0.018,
-      0.013,
+      0.014,
       0.006,
       12,
       0.16,
-      i * 0.6,
+      i * 0.85,
       [sx * 0.5 + 0.4, 0.1, sz * 0.6]
     );
   }
@@ -1557,12 +1629,12 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     for (let k = 0; k <= 8; k++) {
       const t = k / 8;
       pts.push([
-        0.128 + Math.sin(t * 10.5 + phaseOff) * 0.018 * (1 - t * 0.45),
+        0.128 + Math.sin(t * 10.5 + phaseOff) * 0.019 * (1 - t * 0.45),
         -0.105 - t * 0.36,
-        0.048 + Math.cos(t * 10.5 + phaseOff) * 0.014 * (1 - t * 0.45) + Math.sin(t * Math.PI) * 0.030
+        0.048 + Math.cos(t * 10.5 + phaseOff) * 0.015 * (1 - t * 0.45) + Math.sin(t * Math.PI) * 0.030
       ]);
     }
-    strand(pts, 0.028, 0.007, 0.013, 0.004, 18, 0.74, b * 1.9, [0.65, 0.05, 0.75]);
+    strand(pts, 0.036, 0.008, 0.014, 0.004, 18, 0.74, b * 1.9, [0.65, 0.05, 0.75]);
   }
   const braidTie = addMesh(new THREE.TorusGeometry(0.020, 0.006, 8, 14), goldMat);
   braidTie.position.set(0.130, -0.395, 0.052);
@@ -1665,16 +1737,16 @@ export function buildRoyalHeadpiece(type = 'tiara', materials = {}, options = {}
  */
 export function buildStylizedAccessories(pivots, materials, track) {
   const nodes = {};
-  const headGroup = pivots.head;
+  const headVisual = pivots.headVisual || pivots.head;
   const leftForearm = pivots.forearmL;
   const rightForearm = pivots.forearmR;
 
   const tiaraRes = buildRoyalHeadpiece('tiara', materials, { track });
-  headGroup.add(tiaraRes.group);
+  headVisual.add(tiaraRes.group);
   nodes.tiara = tiaraRes.group;
 
   const coronaRes = buildRoyalHeadpiece('corona', materials, { track });
-  headGroup.add(coronaRes.group);
+  headVisual.add(coronaRes.group);
   nodes.corona = coronaRes.group;
 
   // Gafas Chic con montura oro rosa curvada
@@ -1697,7 +1769,7 @@ export function buildStylizedAccessories(pivots, materials, track) {
     new THREE.Vector3(0.012, 0.004, 0.127)
   ]);
   gafas.add(new THREE.Mesh(track(new THREE.TubeGeometry(bridgeCurve, 8, 0.0032, 6, false)), materials.roseGold));
-  headGroup.add(gafas);
+  headVisual.add(gafas);
   nodes.gafas = gafas;
 
   // Bolso de Mano Imperial (en mano izquierda)
