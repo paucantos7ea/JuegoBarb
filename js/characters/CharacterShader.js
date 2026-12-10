@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GraphicsSync } from '../core/Engine.js';
-import { FACE_UV } from './CharacterFaceHair.js';
+import { FACE_UV } from './CharacterFaceAtlas.js';
 
 const _neutralVec3 = new THREE.Vector3(0, 0, 0);
 const _fallbackToonLightDir = { value: new THREE.Vector3(0.24, 0.62, 0.75).normalize() };
@@ -85,6 +85,7 @@ export function getCharacterSwayGLSL(isHair = false) {
 export function createCharacterMaterial(preset, params = {}, motionUniforms = null) {
   const {
     blinkMap = null,
+    faceUV = FACE_UV,
     swayScale = 1.0,
     swayFreq = 2.4,
     sheenColor = null,
@@ -221,13 +222,15 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
   mat.userData.uToonThreshold = uToonThresholdRef;
   mat.userData.uToonSmooth = uToonSmoothRef;
 
-  const eyeUL = (FACE_UV?.eyeUL ?? 0.375).toFixed(4);
-  const eyeUR = (FACE_UV?.eyeUR ?? 0.625).toFixed(4);
-  const eyeV = (FACE_UV?.eyeV ?? 0.487).toFixed(4);
-  const eyeHalfU = (FACE_UV?.eyeHalfU ?? 0.076).toFixed(4);
-  const eyeHalfV = (FACE_UV?.eyeHalfV ?? 0.078).toFixed(4);
+  const eyeUL = (faceUV?.eyeUL ?? 0.3848).toFixed(4);
+  const eyeUR = (faceUV?.eyeUR ?? 0.6152).toFixed(4);
+  const eyeV = (faceUV?.eyeV ?? 0.5020).toFixed(4);
+  const eyeHalfU = (faceUV?.eyeHalfU ?? 0.0968).toFixed(4);
+  const eyeHalfV = (faceUV?.eyeHalfV ?? 0.0928).toFixed(4);
+  const blinkHalfU = ((faceUV?.eyeHalfU ?? 0.0968) * 1.25).toFixed(4);
+  const blinkHalfV = ((faceUV?.eyeHalfV ?? 0.0928) * 1.25).toFixed(4);
 
-  const cacheKey = `char_cel_${preset}_v3`;
+  const cacheKey = `char_cel_${preset}_v4`;
   mat.customProgramCacheKey = () => cacheKey;
 
   mat.onBeforeCompile = (shader) => {
@@ -399,7 +402,15 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
       .replace(
         '#include <map_fragment>',
         /* glsl */ `
-        #include <map_fragment>
+        ${isFace ? /* glsl */ `
+        #ifdef USE_MAP
+          vec4 sampledDiffuseColor = texture2D( map, vMapUv, -1.5 );
+          #ifdef DECODE_VIDEO_TEXTURE
+            sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
+          #endif
+          diffuseColor *= sampledDiffuseColor;
+        #endif
+        ` : '#include <map_fragment>'}
         ${isFace ? /* glsl */ `
         if (uHasBlinkMap > 0.5 && uBlink > 0.002) {
           // Ventana UV simétrica sincronizada con FACE_UV (eyeUL, eyeUR, eyeV)
@@ -407,11 +418,11 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
           float dxR = abs(vCharUv.x - ${eyeUR});
           float dxEye = min(dxL, dxR);
           float dyEye = abs(vCharUv.y - ${eyeV});
-          if (dxEye < 0.095 && dyEye < 0.085) {
-            float maskX = 1.0 - smoothstep(0.068, 0.095, dxEye);
-            float maskY = 1.0 - smoothstep(0.056, 0.085, dyEye);
+          if (dxEye < ${blinkHalfU} && dyEye < ${blinkHalfV}) {
+            float maskX = 1.0 - smoothstep(${eyeHalfU}, ${blinkHalfU}, dxEye);
+            float maskY = 1.0 - smoothstep(${eyeHalfV}, ${blinkHalfV}, dyEye);
             float eyeMask = maskX * maskY;
-            vec4 blinkSample = texture2D(uBlinkMap, vCharUv);
+            vec4 blinkSample = texture2D(uBlinkMap, vCharUv, -1.5);
             float blinkBlend = smoothstep(0.18, 0.72, uBlink);
             diffuseColor.rgb = mix(diffuseColor.rgb, blinkSample.rgb, eyeMask * blinkBlend);
           }
@@ -463,27 +474,40 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
         float fDx = min(abs(vCharUv.x - ${eyeUL}), abs(vCharUv.x - ${eyeUR}));
         float fDy = abs(vCharUv.y - ${eyeV});
         float eyeEllipDist = length(vec2(fDx / ${eyeHalfU}, fDy / ${eyeHalfV}));
-        float irisWin = 1.0 - smoothstep(0.76, 1.00, eyeEllipDist);
+        float irisWin = 1.0 - smoothstep(0.84, 1.00, eyeEllipDist);
         float eyeUnlitMask = irisWin * (1.0 - smoothstep(0.25, 0.65, uBlink));
-        litBand = mix(litBand, 1.0, eyeUnlitMask);
-        ` : ''}
 
+        // Cara anime plana/ultra-suave: sin banda toon dura cruzando mejillas ni "gafas"
+        float faceLit = mix(0.94, 1.0, smoothstep(-0.35, 0.25, ndl));
+        float sideShade = smoothstep(0.72, 0.96, abs(viewN.x)) * 0.10;
+        float faceShadeFactor = clamp(faceLit - sideShade, 0.84, 1.0);
+        vec3 faceShadowCol = mix(baseAlbedo, baseAlbedo * uShadowTint, 0.55);
+        vec3 celOut = mix(faceShadowCol, litZone, faceShadeFactor);
+        celOut += min(reflectedLight.directDiffuse, baseAlbedo * 0.14) * 0.18;
+        ` : /* glsl */ `
         vec3 celOut = mix(shadowZone, litZone, litBand);
         // Leve aporte controlado de iluminación directa Three.js para sombras proyectadas limpias sin look plástico
         celOut += min(reflectedLight.directDiffuse, baseAlbedo * 0.22) * 0.26;
+        `}
         ` : ''}
 
         ${isSkin ? /* glsl */ `
         // Rim light fino anime en bordes iluminados + precompensación pastel ACES
         celOut += animeRim * uSheenCol * mix(0.14, 0.24, nightF);
         outgoingLight = precompensateACESPastel(celOut);
-        outgoingLight = softClampCharLum(outgoingLight, 0.56, 0.774, 4.65);
-
         ${isFace ? /* glsl */ `
-        // Zona ocular 100% unlit (cero sombra nocturna, cero AO), respetando parpadeo
-        vec3 unlitEyeColor = softClampCharLum(precompensateACESPastel(rawFaceAlbedo) * 1.04, 0.58, 0.784, 4.9);
+        outgoingLight = softClampCharLum(outgoingLight, 0.54, 0.715, 4.80);
+
+        // Esclerótica luminosa separada de la piel (0.815 < 0.82 bloom) + pico 0.86 solo en catchlights
+        vec3 eyePre = precompensateACESPastel(rawFaceAlbedo) * 1.06;
+        float eyeRawLum = dot(rawFaceAlbedo, vec3(0.2126, 0.7152, 0.0722));
+        float catchlightMask = smoothstep(0.94, 0.97, eyeRawLum);
+        float eyeMaxLum = mix(0.815, 0.860, catchlightMask);
+        vec3 unlitEyeColor = softClampCharLum(eyePre, 0.74, eyeMaxLum, 3.2);
         outgoingLight = mix(outgoingLight, unlitEyeColor, eyeUnlitMask);
-        ` : ''}
+        ` : /* glsl */ `
+        outgoingLight = softClampCharLum(outgoingLight, 0.56, 0.774, 4.65);
+        `}
         ` : ''}
 
         ${isEyes ? /* glsl */ `

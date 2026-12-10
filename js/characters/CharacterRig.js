@@ -3,10 +3,10 @@ import { CatalogData } from './catalog/CatalogData.js';
 import { buildStylizedSkeleton, initCharacterVertexAttributes } from './CharacterAnatomy.js';
 import {
   createStylizedHeadGeometry,
-  createFaceTextureSet,
   buildVolumetricHair,
   buildStylizedAccessories
 } from './CharacterFaceHair.js';
+import { FACE_UV, createFaceTextureSet } from './CharacterFaceAtlas.js';
 import {
   COURT_PALETTES,
   getCoutureTextures,
@@ -256,6 +256,7 @@ export class CharacterRig {
   }
 
   #isLongHair(mesh) {
+    if (mesh.userData?.isBangsSheet || mesh.userData?.noOutline) return false;
     if (mesh.userData.isLongHair) return true;
     const geo = mesh.geometry;
     if (!geo.boundingBox) geo.computeBoundingBox();
@@ -264,14 +265,18 @@ export class CharacterRig {
   }
 
   /**
-   * Fusiona hijos THREE.Mesh estáticos con el mismo material (y mismo rideBias) preservando todos los atributos
+   * Fusiona hijos THREE.Mesh estáticos con el mismo material (y mismo rideBias / noOutline) preservando todos los atributos
    * estándar y custom (color, aSmoothNormal, aSwayWeight, aStrandPhase).
    * Mallas con userData.noMerge, rideBias !== 0 distinto o morphTargetInfluences no se fusionan indebidamente.
    */
   static mergeGroupByMaterial(group, track = null) {
     if (!group) return new Set();
     const buckets = new Map();
-    const getBias = (mesh) => (typeof mesh.userData?.rideBias === 'number' ? mesh.userData.rideBias : 0);
+    const getBucketKey = (mesh) => {
+      const bias = typeof mesh.userData?.rideBias === 'number' ? mesh.userData.rideBias : 0;
+      const noOut = mesh.userData?.noOutline ? 1 : 0;
+      return `${bias}|${noOut}`;
+    };
     const isExcluded = (mesh) =>
       !mesh.isMesh ||
       !mesh.geometry ||
@@ -283,16 +288,16 @@ export class CharacterRig {
 
     for (const child of group.children) {
       if (isExcluded(child)) continue;
-      const bias = getBias(child);
+      const bucketKey = getBucketKey(child);
       let biasMap = buckets.get(child.material);
       if (!biasMap) {
         biasMap = new Map();
         buckets.set(child.material, biasMap);
       }
-      let list = biasMap.get(bias);
+      let list = biasMap.get(bucketKey);
       if (!list) {
         list = [];
-        biasMap.set(bias, list);
+        biasMap.set(bucketKey, list);
       }
       list.push(child);
     }
@@ -304,7 +309,7 @@ export class CharacterRig {
         keptGeos.add(child.geometry);
         continue;
       }
-      const list = buckets.get(child.material)?.get(getBias(child));
+      const list = buckets.get(child.material)?.get(getBucketKey(child));
       if (!list || list.length < 2) keptGeos.add(child.geometry);
     }
 
@@ -324,6 +329,8 @@ export class CharacterRig {
         let hasSway = false;
         let hasPhase = false;
         let preservedSkirtPart = false;
+        let preservedNoOutline = false;
+        let preservedIsBangsSheet = false;
         let preservedRideBias = 0;
         let preservedOutlinePreset = null;
         let preservedOutlineColor = null;
@@ -392,6 +399,8 @@ export class CharacterRig {
           if (swayArr) hasSway = true;
           if (phaseArr) hasPhase = true;
           if (mesh.userData?.skirtPart) preservedSkirtPart = true;
+          if (mesh.userData?.noOutline) preservedNoOutline = true;
+          if (mesh.userData?.isBangsSheet) preservedIsBangsSheet = true;
           if (typeof mesh.userData?.rideBias === 'number') preservedRideBias = mesh.userData.rideBias;
           if (!preservedOutlinePreset && mesh.userData?.outlinePreset) preservedOutlinePreset = mesh.userData.outlinePreset;
           if (preservedOutlineColor === null && mesh.userData?.outlineColor != null) preservedOutlineColor = mesh.userData.outlineColor;
@@ -505,6 +514,8 @@ export class CharacterRig {
         mergedMesh.receiveShadow = receiveShadow;
         mergedMesh.renderOrder = renderOrder;
         if (preservedSkirtPart) mergedMesh.userData.skirtPart = true;
+        if (preservedNoOutline) mergedMesh.userData.noOutline = true;
+        if (preservedIsBangsSheet) mergedMesh.userData.isBangsSheet = true;
         if (preservedRideBias !== 0) mergedMesh.userData.rideBias = preservedRideBias;
         if (preservedOutlinePreset) mergedMesh.userData.outlinePreset = preservedOutlinePreset;
         if (preservedOutlineColor !== null) mergedMesh.userData.outlineColor = preservedOutlineColor;
@@ -542,7 +553,7 @@ export class CharacterRig {
     const mu = this.#motionUniforms;
 
     m.skin = createCharacterMaterial('skin', { color: 0xfbe0d2 }, mu);
-    m.face = createCharacterMaterial('face', { color: 0xffffff }, mu);
+    m.face = createCharacterMaterial('face', { color: 0xffffff, faceUV: FACE_UV }, mu);
     m.hair = createCharacterMaterial('hair', { color: 0xf0c975 }, mu);
 
     // Corpiño/levita sin textura de dobladillo; falda usa m.primary con bordado imperial

@@ -1,5 +1,5 @@
-const CACHE_STATIC = 'reino-rosa-static-v23';
-const CACHE_ASSETS = 'reino-rosa-assets-v23';
+const CACHE_STATIC = 'reino-rosa-static-v24';
+const CACHE_ASSETS = 'reino-rosa-assets-v24';
 
 const PRECACHE_URLS = [
   './',
@@ -42,6 +42,7 @@ const PRECACHE_URLS = [
   './js/world/WorldThemes.js',
   './js/characters/CharacterAnatomy.js',
   './js/characters/CharacterCouture.js',
+  './js/characters/CharacterFaceAtlas.js',
   './js/characters/CharacterFaceHair.js',
   './js/characters/CharacterMotion.js',
   './js/characters/CharacterOutline.js',

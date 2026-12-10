@@ -20,15 +20,15 @@ export const OUTLINE_PALETTE = Object.freeze({
   crystalGem: 0x5a2450
 });
 
-const BASE_THICKNESS = Object.freeze({
-  face: 0.0026,
-  skin: 0.0026,
+export const BASE_THICKNESS = Object.freeze({
+  face: 0.0022,
+  skin: 0.0024,
   goldFiligree: 0.0030,
   crystalGem: 0.0030,
   silk: 0.0044,
   velvet: 0.0044,
-  hair: 0.0044,
-  hairDark: 0.0044
+  hair: 0.0024,
+  hairDark: 0.0024
 });
 
 const WARM_SHIFT_PRESETS = new Set(['skin', 'face', 'hair', 'goldFiligree']);
@@ -222,7 +222,7 @@ function buildOutlineMaterialInternal(preset, options, motionUniforms, isSticker
   const uOutlineThicknessRef = { value: thickness };
   mat.userData.uOutlineThickness = uOutlineThicknessRef;
 
-  const cacheKey = `char_outline_${preset}_sway${enableSway ? 1 : 0}_hair${isHair ? 1 : 0}_sticker${isSticker ? 1 : 0}`;
+  const cacheKey = `char_outline_${preset}_sway${enableSway ? 1 : 0}_hair${isHair ? 1 : 0}_sticker${isSticker ? 1 : 0}_v2`;
   mat.customProgramCacheKey = () => cacheKey;
 
   const swayGLSL =
@@ -274,7 +274,7 @@ function buildOutlineMaterialInternal(preset, options, motionUniforms, isSticker
         ${swayGLSL}
         vec4 outlineMv = modelViewMatrix * vec4(transformed, 1.0);
         float dist = length(outlineMv.xyz);
-        float distScale = clamp(dist * 0.22, 0.75, 2.2);
+        float distScale = clamp(dist * 0.14, 0.60, 1.20);
         vec3 outN = length(aOutlineNormal) > 0.01 ? normalize(aOutlineNormal) : normalize(objectNormal);
         float weight = 1.0;
         #ifdef USE_OUTLINE_FACE_MASK
@@ -330,6 +330,16 @@ function resolveColorHex(rawColor, fallbackHex) {
   if (typeof rawColor === 'number') return rawColor;
   if (rawColor.isColor) return rawColor.getHex();
   return _tmpColor.set(rawColor).getHex();
+}
+
+function isNoOutlineChain(node, stopRoot) {
+  let cur = node;
+  while (cur) {
+    if (cur.userData?.noOutline === true) return true;
+    if (cur === stopRoot) break;
+    cur = cur.parent;
+  }
+  return false;
 }
 
 function hasTransparentMaterial(material) {
@@ -389,7 +399,8 @@ export function attachOutlinesToRig(rigRoot, options = {}) {
   const eligibleMeshes = [];
   rigRoot.traverse((node) => {
     if (!node.isMesh || !node.geometry || node.isSprite) return;
-    if (node.userData?.noOutline || node.userData?.isOutline || node.userData?.isVfx) return;
+    if (node.userData?.isOutline || node.userData?.isVfx) return;
+    if (isNoOutlineChain(node, rigRoot)) return;
 
     const mat = Array.isArray(node.material) ? node.material[0] : node.material;
     if (hasTransparentMaterial(node.material)) return;
