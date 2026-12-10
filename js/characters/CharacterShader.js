@@ -222,15 +222,20 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
   mat.userData.uToonThreshold = uToonThresholdRef;
   mat.userData.uToonSmooth = uToonSmoothRef;
 
-  const eyeUL = (faceUV?.eyeUL ?? 0.3848).toFixed(4);
-  const eyeUR = (faceUV?.eyeUR ?? 0.6152).toFixed(4);
-  const eyeV = (faceUV?.eyeV ?? 0.5020).toFixed(4);
-  const eyeHalfU = (faceUV?.eyeHalfU ?? 0.0968).toFixed(4);
-  const eyeHalfV = (faceUV?.eyeHalfV ?? 0.0928).toFixed(4);
-  const blinkHalfU = ((faceUV?.eyeHalfU ?? 0.0968) * 1.25).toFixed(4);
-  const blinkHalfV = ((faceUV?.eyeHalfV ?? 0.0928) * 1.25).toFixed(4);
+  const resolvedFaceUV = faceUV || FACE_UV;
+  const uEyeCenterURef = { value: resolvedFaceUV.eyeCenterU ?? 0.5 };
+  const uEyeCenterVRef = { value: resolvedFaceUV.eyeCenterV ?? resolvedFaceUV.eyeV };
+  const uEyeDxURef = { value: resolvedFaceUV.eyeDxU ?? ((resolvedFaceUV.eyeUR - resolvedFaceUV.eyeUL) * 0.5) };
+  const uEyeHalfURef = { value: resolvedFaceUV.eyeHalfU };
+  const uEyeHalfVRef = { value: resolvedFaceUV.eyeHalfV };
 
-  const cacheKey = `char_cel_${preset}_v4`;
+  mat.userData.uEyeCenterU = uEyeCenterURef;
+  mat.userData.uEyeCenterV = uEyeCenterVRef;
+  mat.userData.uEyeDxU = uEyeDxURef;
+  mat.userData.uEyeHalfU = uEyeHalfURef;
+  mat.userData.uEyeHalfV = uEyeHalfVRef;
+
+  const cacheKey = `char_cel_${preset}_v5`;
   mat.customProgramCacheKey = () => cacheKey;
 
   mat.onBeforeCompile = (shader) => {
@@ -261,6 +266,11 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
     shader.uniforms.uShadowColor = uShadowTintRef;
     shader.uniforms.uSheenCol = uSheenColRef;
     shader.uniforms.uSheenStrength = uSheenStrengthRef;
+    shader.uniforms.uEyeCenterU = uEyeCenterURef;
+    shader.uniforms.uEyeCenterV = uEyeCenterVRef;
+    shader.uniforms.uEyeDxU = uEyeDxURef;
+    shader.uniforms.uEyeHalfU = uEyeHalfURef;
+    shader.uniforms.uEyeHalfV = uEyeHalfVRef;
 
     const enableVertexSway = isHair || isSilk || isVelvet || isTulle;
 
@@ -269,7 +279,7 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
         '#include <common>',
         /* glsl */ `
         #include <common>
-        ${isSkin ? '#define USE_SMOOTH_NORMAL' : ''}
+        ${isFace ? '#define USE_FLAT_ANIME_FACE_NORMAL' : (isSkin ? '#define USE_SMOOTH_NORMAL' : '')}
         attribute vec3 aSmoothNormal;
         attribute float aSwayWeight;
         attribute float aStrandPhase;
@@ -296,10 +306,14 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
         '#include <beginnormal_vertex>',
         /* glsl */ `
         #include <beginnormal_vertex>
-        #ifdef USE_SMOOTH_NORMAL
+        #ifdef USE_FLAT_ANIME_FACE_NORMAL
+          float faceFrontMask = smoothstep(-0.05, 0.45, objectNormal.z);
+          vec3 flatAnimeNormal = normalize(vec3(0.0, 0.2, 1.0));
+          objectNormal = normalize(mix(objectNormal, flatAnimeNormal, 0.85 * faceFrontMask));
+        #elif defined(USE_SMOOTH_NORMAL)
           if (length(aSmoothNormal) > 0.01) {
-            float faceFrontMask = smoothstep(-0.1, 0.45, objectNormal.z);
-            objectNormal = normalize(mix(objectNormal, normalize(aSmoothNormal), 0.82 * faceFrontMask));
+            float skinFrontMask = smoothstep(-0.1, 0.45, objectNormal.z);
+            objectNormal = normalize(mix(objectNormal, normalize(aSmoothNormal), 0.82 * skinFrontMask));
           }
         #endif
         `
@@ -368,6 +382,11 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
         uniform vec3 uShadowTint;
         uniform vec3 uSheenCol;
         uniform float uSheenStrength;
+        uniform float uEyeCenterU;
+        uniform float uEyeCenterV;
+        uniform float uEyeDxU;
+        uniform float uEyeHalfU;
+        uniform float uEyeHalfV;
 
         varying vec3 vCharVertexColor;
         varying vec3 vCharViewPos;
@@ -404,7 +423,7 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
         /* glsl */ `
         ${isFace ? /* glsl */ `
         #ifdef USE_MAP
-          vec4 sampledDiffuseColor = texture2D( map, vMapUv, -1.5 );
+          vec4 sampledDiffuseColor = texture2D( map, vMapUv, -0.75 );
           #ifdef DECODE_VIDEO_TEXTURE
             sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
           #endif
@@ -413,16 +432,20 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
         ` : '#include <map_fragment>'}
         ${isFace ? /* glsl */ `
         if (uHasBlinkMap > 0.5 && uBlink > 0.002) {
-          // Ventana UV simétrica sincronizada con FACE_UV (eyeUL, eyeUR, eyeV)
-          float dxL = abs(vCharUv.x - ${eyeUL});
-          float dxR = abs(vCharUv.x - ${eyeUR});
+          // Ventana UV simétrica sincronizada dinámicamente con FACE_UV (uEyeCenterU, uEyeDxU, uEyeCenterV)
+          float eyeUL = uEyeCenterU - uEyeDxU;
+          float eyeUR = uEyeCenterU + uEyeDxU;
+          float blinkHalfU = uEyeHalfU * 1.25;
+          float blinkHalfV = uEyeHalfV * 1.25;
+          float dxL = abs(vCharUv.x - eyeUL);
+          float dxR = abs(vCharUv.x - eyeUR);
           float dxEye = min(dxL, dxR);
-          float dyEye = abs(vCharUv.y - ${eyeV});
-          if (dxEye < ${blinkHalfU} && dyEye < ${blinkHalfV}) {
-            float maskX = 1.0 - smoothstep(${eyeHalfU}, ${blinkHalfU}, dxEye);
-            float maskY = 1.0 - smoothstep(${eyeHalfV}, ${blinkHalfV}, dyEye);
+          float dyEye = abs(vCharUv.y - uEyeCenterV);
+          if (dxEye < blinkHalfU && dyEye < blinkHalfV) {
+            float maskX = 1.0 - smoothstep(uEyeHalfU, blinkHalfU, dxEye);
+            float maskY = 1.0 - smoothstep(uEyeHalfV, blinkHalfV, dyEye);
             float eyeMask = maskX * maskY;
-            vec4 blinkSample = texture2D(uBlinkMap, vCharUv, -1.5);
+            vec4 blinkSample = texture2D(uBlinkMap, vCharUv, -0.75);
             float blinkBlend = smoothstep(0.18, 0.72, uBlink);
             diffuseColor.rgb = mix(diffuseColor.rgb, blinkSample.rgb, eyeMask * blinkBlend);
           }
@@ -471,9 +494,9 @@ export function createCharacterMaterial(preset, params = {}, motionUniforms = nu
         vec3 litZone = baseAlbedo * litColor;
 
         ${isFace ? /* glsl */ `
-        float fDx = min(abs(vCharUv.x - ${eyeUL}), abs(vCharUv.x - ${eyeUR}));
-        float fDy = abs(vCharUv.y - ${eyeV});
-        float eyeEllipDist = length(vec2(fDx / ${eyeHalfU}, fDy / ${eyeHalfV}));
+        float fDx = min(abs(vCharUv.x - (uEyeCenterU - uEyeDxU)), abs(vCharUv.x - (uEyeCenterU + uEyeDxU)));
+        float fDy = abs(vCharUv.y - uEyeCenterV);
+        float eyeEllipDist = length(vec2(fDx / max(uEyeHalfU, 1e-4), fDy / max(uEyeHalfV, 1e-4)));
         float irisWin = 1.0 - smoothstep(0.84, 1.00, eyeEllipDist);
         float eyeUnlitMask = irisWin * (1.0 - smoothstep(0.25, 0.65, uBlink));
 

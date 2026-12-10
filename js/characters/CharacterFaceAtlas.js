@@ -10,27 +10,30 @@ const _faceTexCache = new Map();
 export const FACE_ATLAS_METRICS = Object.freeze({
   baseSize: 1024,
   centerX: 512,
-  eyeDx: 118,
+  eyeDx: 150,
+  eyeDxMale: 148,
   eyeY: 510,
-  browY: 415,
-  browYMale: 424,
+  browY: 405,
+  browYMale: 414,
   browWidth: 7.6,
   browWidthMale: 9.0,
-  noseY: 585,
-  mouthY: 640,
+  blushY: 640,
+  blushDx: 232,
+  noseY: 656,
+  mouthY: 755,
   mouthStrokeWidth: 6.0,
   mouthStrokeWidthMale: 5.6,
   female: Object.freeze({
-    ew: 84,
-    eh: 88,
+    ew: 80,
+    eh: 104,
     upperLashWidth: 20.5,
     lowerLidWidth: 5.6,
     irisRingWidth: 8.0,
     foldWidth: 4.5
   }),
   male: Object.freeze({
-    ew: 80,
-    eh: 74,
+    ew: 76,
+    eh: 82,
     upperLashWidth: 18.5,
     lowerLidWidth: 5.2,
     irisRingWidth: 7.5,
@@ -38,22 +41,30 @@ export const FACE_ATLAS_METRICS = Object.freeze({
   })
 });
 
-const _eyeCenterU = FACE_ATLAS_METRICS.centerX / FACE_ATLAS_METRICS.baseSize;
-const _eyeCenterV = 1.0 - FACE_ATLAS_METRICS.eyeY / FACE_ATLAS_METRICS.baseSize;
+export function getFaceUV(archetype = 'female') {
+  const M = FACE_ATLAS_METRICS;
+  const isMale = archetype === 'male';
+  const spec = isMale ? M.male : M.female;
+  const dx = isMale ? M.eyeDxMale : M.eyeDx;
+  const centerU = M.centerX / M.baseSize;
+  const centerV = 1.0 - M.eyeY / M.baseSize;
+  return Object.freeze({
+    eyeUL: (M.centerX - dx) / M.baseSize,
+    eyeUR: (M.centerX + dx) / M.baseSize,
+    eyeCenterU: centerU,
+    eyeDxU: dx / M.baseSize,
+    eyeV: centerV,
+    eyeCenterV: centerV,
+    eyeHalfU: (spec.ew * 1.15) / M.baseSize,
+    eyeHalfV: (spec.eh * 1.02) / M.baseSize
+  });
+}
 
 /**
- * Coordenadas UV exactas de los ojos sincronizadas al píxel con el atlas facial
- * para evitar "gafas" en CharacterShader.js (irisWin y parpadeo).
+ * Coordenadas UV exactas de los ojos sincronizadas al píxel con el atlas facial isotrópico 1:1
+ * para evitar deformaciones en CharacterShader.js (irisWin y parpadeo).
  */
-export const FACE_UV = Object.freeze({
-  eyeUL: (FACE_ATLAS_METRICS.centerX - FACE_ATLAS_METRICS.eyeDx) / FACE_ATLAS_METRICS.baseSize,
-  eyeUR: (FACE_ATLAS_METRICS.centerX + FACE_ATLAS_METRICS.eyeDx) / FACE_ATLAS_METRICS.baseSize,
-  eyeCenterU: _eyeCenterU,
-  eyeV: _eyeCenterV,
-  eyeCenterV: _eyeCenterV,
-  eyeHalfU: (FACE_ATLAS_METRICS.female.ew * 1.18) / FACE_ATLAS_METRICS.baseSize,
-  eyeHalfV: (FACE_ATLAS_METRICS.female.eh * 1.08) / FACE_ATLAS_METRICS.baseSize
-});
+export const FACE_UV = getFaceUV('female');
 
 function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -78,39 +89,62 @@ function mixHexCss(hexA, hexB, t) {
   return `rgb(${r},${g},${b})`;
 }
 
-function paintBangsShadow(ctx, w, h, tintCss = 'rgba(195, 130, 155, 0.22)') {
-  const yStart = h * (250 / 1024);
-  const yEnd = h * (396 / 1024);
+function clampShadowCssAlpha(tintCss, maxAlpha = 0.16) {
+  const m = typeof tintCss === 'string'
+    ? tintCss.match(/rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/i)
+    : null;
+  if (!m) return `rgba(195, 130, 155, ${maxAlpha})`;
+  const a = Math.min(maxAlpha, Math.max(0.0, parseFloat(m[4])));
+  return `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${a.toFixed(3)})`;
+}
+
+function paintBangsShadow(ctx, w, h, tintCss = 'rgba(195, 130, 155, 0.14)', bangsSpec = null) {
+  const spec = bangsSpec || {
+    angleSpan: 1.15,
+    xCoverageFactor: 0.97,
+    peakCount: 7,
+    yBottomCenter: 0.032,
+    peakAmp: 0.015,
+    partBias: 0.04,
+    ryUV: 0.114,
+    yC: -0.006
+  };
+  const safeTint = clampShadowCssAlpha(tintCss, 0.16);
+  const yStart = h * (220 / 1024);
+  const yEnd = h * (374 / 1024);
   const grad = ctx.createLinearGradient(0, yStart, 0, yEnd);
-  grad.addColorStop(0.0, tintCss);
-  grad.addColorStop(0.68, tintCss);
+  grad.addColorStop(0.0, safeTint);
+  grad.addColorStop(0.62, safeTint);
   grad.addColorStop(1.0, 'rgba(195, 130, 155, 0.0)');
 
+  const steps = 64;
   ctx.save();
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.lineTo(w, 0);
-  ctx.lineTo(w, yEnd - h * 0.03);
+  ctx.lineTo(w, yStart);
 
-  const lobes = 6;
-  const xMin = w * 0.14;
-  const xMax = w * 0.86;
-  for (let i = lobes; i >= 0; i--) {
-    const t = i / lobes;
-    const x = xMin + (xMax - xMin) * t;
-    const dip = (i % 2 === 0 ? 1 : -1) * h * 0.018;
-    const archY = yEnd - h * 0.018 + dip;
-    if (i === lobes) {
-      ctx.lineTo(x, archY);
-    } else {
-      const nextT = (i + 0.5) / lobes;
-      const midX = xMin + (xMax - xMin) * nextT;
-      const midY = yEnd + h * 0.012;
-      ctx.quadraticCurveTo(midX, midY, x, archY);
-    }
+  for (let i = steps; i >= 0; i--) {
+    const u = i / steps;
+    const angle = -spec.angleSpan + u * spec.angleSpan * 2.0;
+    const uCentered = (u - 0.5) * 2.0;
+    const theta = Math.asin(Math.max(-0.98, Math.min(0.98, Math.sin(angle) * spec.xCoverageFactor)));
+    const x = (0.5 + theta * 0.5) * w;
+
+    const wavePhase = (u - 0.5 - spec.partBias) * Math.PI * spec.peakCount;
+    const tipFactor = Math.pow(Math.abs(Math.sin(wavePhase)), 1.30);
+    const y3d = spec.yBottomCenter + (1.0 - tipFactor) * spec.peakAmp - 0.006;
+    const v = 0.5 + (y3d - spec.yC) / (2.0 * spec.ryUV);
+    let yPx = Math.min(374 / 1024, Math.max(220 / 1024, 1.0 - v)) * h;
+
+    // Desvanecimiento suave hacia la línea del pelo en las sienes descubiertas
+    const templeLift = Math.pow(clamp01((Math.abs(uCentered) - 0.78) / 0.22), 2.0);
+    yPx = yPx * (1.0 - templeLift) + yStart * templeLift;
+    ctx.lineTo(x, yPx);
   }
-  ctx.lineTo(0, yEnd - h * 0.03);
+
+  ctx.lineTo(0, yStart);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
@@ -302,8 +336,8 @@ export function drawAnimeEye(ctx, cx, cy, side, opts) {
   ctx.strokeStyle = shadeHex(skinHex, 0.68);
   ctx.lineWidth = spec.foldWidth;
   ctx.beginPath();
-  ctx.moveTo(-ew * 0.74, -eh * 0.94);
-  ctx.quadraticCurveTo(0, -eh * 1.26, ew * 0.80, -eh * 0.84);
+  ctx.moveTo(-ew * 0.70, -eh * 0.80);
+  ctx.quadraticCurveTo(0, -eh * 1.06, ew * 0.76, -eh * 0.74);
   ctx.stroke();
 
   ctx.restore(); // Fin transform simétrico scale(side, 1)
@@ -345,7 +379,7 @@ export function createFaceTextureSet(options = {}) {
     archetype = 'female',
     expression = 'gentle_smile',
     highRes = false,
-    hairShadowTint = 'rgba(195, 130, 155, 0.22)'
+    hairShadowTint = 'rgba(195, 130, 155, 0.14)'
   } = options;
 
   const isMale = archetype === 'male';
@@ -356,6 +390,7 @@ export function createFaceTextureSet(options = {}) {
 
   const M = FACE_ATLAS_METRICS;
   const spec = isMale ? M.male : M.female;
+  const eyeDx = isMale ? M.eyeDxMale : M.eyeDx;
   const size = highRes ? M.baseSize * 2 : M.baseSize;
   const scale = highRes ? 2 : 1;
   const canvas = document.createElement('canvas');
@@ -382,9 +417,9 @@ export function createFaceTextureSet(options = {}) {
   paintBangsShadow(ctx, M.baseSize, M.baseSize, hairShadowTint);
 
   // Rubor anime limpio bajo los pómulos (#ff88ad)
-  const blushY = 592;
+  const blushY = M.blushY;
   for (const s of [-1, 1]) {
-    const cx = M.centerX + s * 195;
+    const cx = M.centerX + s * M.blushDx;
     const g = ctx.createRadialGradient(cx, blushY, 4, cx, blushY, isMale ? 50 : 72);
     g.addColorStop(0, isMale ? 'rgba(255, 136, 173, 0.16)' : 'rgba(255, 136, 173, 0.36)');
     g.addColorStop(0.55, isMale ? 'rgba(255, 136, 173, 0.06)' : 'rgba(255, 136, 173, 0.15)');
@@ -407,23 +442,23 @@ export function createFaceTextureSet(options = {}) {
     }
   }
 
-  // Ojos grandes de alta legibilidad en (512 - 118, 510) y (512 + 118, 510)
-  drawAnimeEye(ctx, M.centerX - M.eyeDx, M.eyeY, -1, { isMale, eye, skinHex: skin.hex });
-  drawAnimeEye(ctx, M.centerX + M.eyeDx, M.eyeY, 1, { isMale, eye, skinHex: skin.hex });
+  // Ojos grandes de alta legibilidad en escala isotrópica 1:1
+  drawAnimeEye(ctx, M.centerX - eyeDx, M.eyeY, -1, { isMale, eye, skinHex: skin.hex });
+  drawAnimeEye(ctx, M.centerX + eyeDx, M.eyeY, 1, { isMale, eye, skinHex: skin.hex });
 
-  // Cejas nítidas anti-mipmap (>= 7 px) en browY = 415 (fem) / 424 (masc)
+  // Cejas nítidas anti-mipmap (>= 7 px) centradas sobre los ojos
   ctx.strokeStyle = hexToCss(hairColor.brow);
   ctx.lineCap = 'round';
   ctx.lineWidth = isMale ? M.browWidthMale : M.browWidth;
   const browY = isMale ? M.browYMale : M.browY;
   for (const s of [-1, 1]) {
     ctx.beginPath();
-    ctx.moveTo(M.centerX + s * 62, browY + 8);
+    ctx.moveTo(M.centerX + s * (eyeDx - spec.ew * 0.75), browY + 6);
     ctx.quadraticCurveTo(
-      M.centerX + s * 124,
-      browY - (isMale ? 9 : 14),
-      M.centerX + s * 188,
-      browY + 3
+      M.centerX + s * (eyeDx + spec.ew * 0.08),
+      browY - (isMale ? 10 : 16),
+      M.centerX + s * (eyeDx + spec.ew * 0.96),
+      browY + 2
     );
     ctx.stroke();
   }
@@ -501,7 +536,7 @@ export function createFaceTextureSet(options = {}) {
 
   paintBangsShadow(bCtx, bBase, bBase, hairShadowTint);
 
-  const bEyeDx = M.eyeDx * 0.5;
+  const bEyeDx = eyeDx * 0.5;
   const bEyeY = M.eyeY * 0.5;
   const bEw = spec.ew * 0.5;
   const bEh = spec.eh * 0.5;
@@ -550,7 +585,7 @@ export function createFaceTextureSet(options = {}) {
   blinkMap.magFilter = THREE.LinearFilter;
   blinkMap.needsUpdate = true;
 
-  const entry = { openMap, blinkMap, eyeBoundsUV: FACE_UV };
+  const entry = { openMap, blinkMap, eyeBoundsUV: getFaceUV(archetype) };
   _faceTexCache.set(cacheKey, entry);
   return entry;
 }

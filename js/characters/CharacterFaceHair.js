@@ -1,9 +1,32 @@
 import * as THREE from 'three';
 import { bakeProceduralVertexAO } from '../core/LumenArtPipeline.js';
 import { initCharacterVertexAttributes, ensureOutwardWinding } from './CharacterAnatomy.js';
-import { FACE_UV, FACE_ATLAS_METRICS, drawAnimeEye, createFaceTextureSet } from './CharacterFaceAtlas.js';
+import { FACE_UV, FACE_ATLAS_METRICS, getFaceUV, drawAnimeEye, createFaceTextureSet } from './CharacterFaceAtlas.js';
 
-export { FACE_UV, FACE_ATLAS_METRICS, drawAnimeEye, createFaceTextureSet };
+export { FACE_UV, FACE_ATLAS_METRICS, getFaceUV, drawAnimeEye, createFaceTextureSet };
+
+export const HEAD_UV_CONFIG = Object.freeze({
+  ryUV: 0.114,
+  ryUVMale: 0.116,
+  yC: -0.006
+});
+
+export const SCALP_CAP_PARAMS = Object.freeze({
+  female: Object.freeze({ rx: 0.134, ry: 0.150, rzBack: 0.138, rzFront: 0.106, yOffset: 0.006, zOffset: -0.004 }),
+  male: Object.freeze({ rx: 0.136, ry: 0.153, rzBack: 0.140, rzFront: 0.108, yOffset: 0.006, zOffset: -0.004 })
+});
+
+export const BANGS_SHADOW_SPEC = Object.freeze({
+  angleSpan: 1.15,
+  xCoverageFactor: 0.97,
+  peakCount: 7,
+  yBottomCenter: 0.032,
+  peakAmp: 0.015,
+  partBias: 0.04,
+  ryUV: 0.114,
+  yC: -0.006,
+  rx: 0.114
+});
 
 const TAU = Math.PI * 2;
 const _tmpP = new THREE.Vector3();
@@ -33,12 +56,12 @@ const HEAD_PARAMS = Object.freeze({
     isMale: false,
     rx: 0.114,
     ryUpper: 0.130,
-    ryLower: 0.104,
+    ryLower: 0.098,
     rzBack: 0.118,
     rzFront: 0.094,
-    jawStart: -0.15,
-    jawTaper: 0.48,
-    cheekBoostX: 0.014,
+    jawStart: -0.30,
+    jawTaper: 0.60,
+    cheekBoostX: 0.0,
     cheekBoostZ: 0.0025,
     chinPushZ: 0.0022
   }),
@@ -46,12 +69,12 @@ const HEAD_PARAMS = Object.freeze({
     isMale: true,
     rx: 0.116,
     ryUpper: 0.133,
-    ryLower: 0.110,
+    ryLower: 0.103,
     rzBack: 0.120,
     rzFront: 0.096,
-    jawStart: -0.18,
-    jawTaper: 0.46,
-    cheekBoostX: 0.010,
+    jawStart: -0.32,
+    jawTaper: 0.54,
+    cheekBoostX: 0.0,
     cheekBoostZ: 0.0015,
     chinPushZ: 0.0030
   })
@@ -71,11 +94,11 @@ function evalHeadVertex(nx, ny, nz, p, out = [0, 0, 0]) {
   let y = ny * ryEff;
   let z = nz * rzEff;
 
-  // Bóveda craneal redondeada arriba sin abombar la frente
-  if (ny > 0.15) {
-    const topK = smoothstep(0.15, 0.85, ny);
-    x *= 1.0 + topK * 0.020;
-    z *= 1.0 + topK * 0.015 * (1.0 - frontBlend);
+  // Bóveda craneal redondeada arriba sin efecto limón
+  if (ny > 0.0) {
+    const topK = smoothstep(0.0, 0.85, ny);
+    x *= 1.0 + topK * 0.06;
+    z *= 1.0 + topK * 0.02 * (1.0 - frontBlend);
   }
 
   // Sienes sutilmente recogidas para definir el óvalo anime
@@ -84,29 +107,21 @@ function evalHeadVertex(nx, ny, nz, p, out = [0, 0, 0]) {
     x *= 1.0 - temple * 0.032;
   }
 
-  // Mejillas sutiles restringidas únicamente a los laterales (cero aspecto mochi)
+  // Mejillas llenas sin ensanchamiento lateral artificial (cheekBoostX = 0)
   if (nz > 0.20 && ny > -0.35 && ny < 0.05) {
     const cheek = Math.exp(-Math.pow((ny + 0.15) / 0.20, 2)) * smoothstep(0.45, 0.82, Math.abs(nx));
     x *= 1.0 + cheek * p.cheekBoostX;
     z += cheek * p.cheekBoostZ;
   }
 
-  // Mandíbula afinada en V hacia mentón corto y delicado (sin bulto de nariz)
+  // Mandíbula afinada en V hacia mentón corto y delicado (exponente 2.2 para mejilla baja llena)
   if (ny < p.jawStart) {
-    const jawT = 1.0 - smoothstep(-0.96, p.jawStart, ny);
-    x *= 1.0 - Math.pow(jawT, 1.35) * p.jawTaper;
+    const jawT = 1.0 - smoothstep(-1.0, p.jawStart, ny);
+    x *= 1.0 - Math.pow(jawT, 2.2) * p.jawTaper;
     z *= 1.0 - Math.pow(jawT, 1.45) * (p.isMale ? 0.05 : 0.08);
     if (nz > 0.25 && Math.abs(x) < 0.036) {
       z += Math.pow(jawT, 1.8) * (1.0 - (1.0 - smoothstep(-1.0, -0.88, ny)) * 0.55) * p.chinPushZ;
     }
-  }
-
-  // Orejas laterales sutiles alrededor de z = -0.008
-  if (Math.abs(nx) > 0.85 && ny > -0.26 && ny < 0.12 && nz > -0.24 && nz < 0.16) {
-    const side = nx > 0 ? 1 : -1;
-    const earEnv = Math.exp(-Math.pow((y + 0.010) / 0.022, 2)) * Math.exp(-Math.pow((z + 0.008) / 0.016, 2));
-    x += side * earEnv * 0.013;
-    z -= earEnv * 0.003;
   }
 
   out[0] = x;
@@ -130,7 +145,7 @@ export function sampleHeadSurface(x, y, archetype = 'female') {
   let ny = Math.max(-0.98, Math.min(0.98, y / (y >= 0 ? p.ryUpper : p.ryLower)));
   const evalOut = [0, 0, 0];
 
-  for (let iter = 0; iter < 8; iter++) {
+  for (let iter = 0; iter < 10; iter++) {
     const r2 = nx * nx + ny * ny;
     if (r2 > 0.985) {
       const s = Math.sqrt(0.985 / r2);
@@ -208,8 +223,8 @@ export function sampleHeadSurface(x, y, archetype = 'female') {
 export function createStylizedHeadGeometry(archetype = 'female') {
   const p = getHeadParams(archetype);
   const isMale = p.isMale;
-  const ryUV = isMale ? 0.118 : 0.114;
-  const yCenterUV = -0.006;
+  const ryUV = isMale ? HEAD_UV_CONFIG.ryUVMale : HEAD_UV_CONFIG.ryUV;
+  const yC = HEAD_UV_CONFIG.yC;
 
   const baseGeo = new THREE.SphereGeometry(1.0, 36, 28);
   const pos = baseGeo.attributes.position;
@@ -229,11 +244,11 @@ export function createStylizedHeadGeometry(archetype = 'female') {
 
     pos.setXYZ(i, x, y, z);
 
-    // Proyección UV frontal sincronizada con el nuevo plano facial y mentón corto
-    const frontV = Math.min(0.98, Math.max(0.02, 0.5 + ((y - yCenterUV) / ryUV) * 0.5));
+    // Proyección UV frontal isotrópica 1:1 sincronizada con HEAD_UV_CONFIG y CharacterFaceAtlas
+    const frontV = THREE.MathUtils.clamp(0.5 + (y - yC) / (2.0 * ryUV), 0.02, 0.98);
     if (z > 0.0) {
       const theta = Math.atan2(x, z * (p.rx / p.rzFront));
-      const u = Math.min(0.98, Math.max(0.02, 0.5 + theta / (Math.PI * 0.94)));
+      const u = THREE.MathUtils.clamp(0.5 + (theta * p.rx) / (2.0 * ryUV), 0.02, 0.98);
       uv.setXY(i, u, frontV);
     } else {
       const u = x >= 0 ? 0.98 : 0.02;
@@ -432,16 +447,86 @@ export function createHairStrandGeometry(curvePoints, widthProfile, thicknessPro
   return geo;
 }
 
+function evalScalpCapPoint(az, phi, scalpParams, out = [0, 0, 0]) {
+  const { rx, ry, rzBack, rzFront, yOffset = 0.006, zOffset = -0.004 } = scalpParams;
+  const sx = Math.sin(az);
+  const sz = Math.cos(az);
+  const frontness = smoothstep(-0.22, 0.22, sz);
+  const rzEff = rzBack * (1.0 - frontness) + rzFront * frontness;
+  const sinP = Math.sin(phi);
+  const cosP = Math.cos(phi);
+  // Volumen anime en coronilla y sienes: máximo de anchura en y ∈ [+3.5, +5.0] cm
+  const crownBouffant = Math.exp(-Math.pow((cosP - 0.30) / 0.28, 2));
+  const lowerTuck = (1.0 - smoothstep(-0.20, 0.28, cosP)) * 0.085;
+  out[0] = sx * sinP * rx * (1.0 + crownBouffant * 0.075 - lowerTuck);
+  out[1] = cosP * ry + yOffset;
+  out[2] = sz * sinP * rzEff * (1.0 + crownBouffant * 0.035) + zOffset;
+  return out;
+}
+
 /**
- * Construye una base craneal orgánica ceñida al nuevo cráneo de frente plano (rzFront)
- * y bóveda equilibrada, cubriendo coronilla, sienes y nuca sin costuras ni rendijas.
+ * Muestrea exactamente la superficie exterior del casco capilar anime para ajustar tiaras y coronas.
+ *
+ * @param {number} x
+ * @param {number} z
+ * @param {object} [scalpParams]
+ * @returns {{ x: number, y: number, z: number, nx: number, ny: number, nz: number }}
+ */
+export function sampleScalpCapSurface(x, z, scalpParams = SCALP_CAP_PARAMS.female) {
+  const zOffset = scalpParams.zOffset ?? -0.004;
+  const dz = z - zOffset;
+  const az = Math.atan2(x, dz);
+  const rTarget = Math.hypot(x, dz);
+  let lo = 0.0;
+  let hi = 1.48;
+  const tmp = [0, 0, 0];
+
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) * 0.5;
+    evalScalpCapPoint(az, mid, scalpParams, tmp);
+    const r = Math.hypot(tmp[0], tmp[2] - zOffset);
+    if (r < rTarget) lo = mid;
+    else hi = mid;
+  }
+
+  const phi = (lo + hi) * 0.5;
+  const p0 = evalScalpCapPoint(az, phi, scalpParams, [0, 0, 0]);
+  const eps = 0.003;
+  const pPhi = evalScalpCapPoint(az, Math.min(1.52, phi + eps), scalpParams, [0, 0, 0]);
+  const pAz = evalScalpCapPoint(az + eps, phi, scalpParams, [0, 0, 0]);
+
+  const ax = pPhi[0] - p0[0];
+  const ay = pPhi[1] - p0[1];
+  const azd = pPhi[2] - p0[2];
+  const bx = pAz[0] - p0[0];
+  const by = pAz[1] - p0[1];
+  const bzd = pAz[2] - p0[2];
+
+  let nx = ay * bzd - azd * by;
+  let ny = azd * bx - ax * bzd;
+  let nz = ax * by - ay * bx;
+  if (ny < 0) {
+    nx = -nx;
+    ny = -ny;
+    nz = -nz;
+  }
+  const len = Math.hypot(nx, ny, nz) || 1.0;
+  return {
+    x: p0[0],
+    y: p0[1],
+    z: p0[2],
+    nx: nx / len,
+    ny: ny / len,
+    nz: nz / len
+  };
+}
+
+/**
+ * Construye una base craneal orgánica con volumen anime real (+1.8 a +2.0 cm en coronilla y sienes),
+ * cubriendo coronilla, sienes y nuca sin costuras ni rendijas.
  */
 function createScalpCapGeometry(isMale, rootTint = 0xe8cf9c, midTint = 0xffffff) {
-  const rx = isMale ? 0.123 : 0.120;
-  const ry = isMale ? 0.142 : 0.138;
-  const rzBack = isMale ? 0.128 : 0.125;
-  const rzFront = isMale ? 0.103 : 0.101;
-
+  const scalpParams = SCALP_CAP_PARAMS[isMale ? 'male' : 'female'];
   const cols = 32;
   const rows = 18;
   const stride = cols + 1;
@@ -452,6 +537,7 @@ function createScalpCapGeometry(isMale, rootTint = 0xe8cf9c, midTint = 0xffffff)
   const sway = new Float32Array(vTotal);
   const phase = new Float32Array(vTotal);
   const indices = [];
+  const ptOut = [0, 0, 0];
 
   _rootCol.set(rootTint);
   _midCol.set(midTint);
@@ -466,20 +552,17 @@ function createScalpCapGeometry(isMale, rootTint = 0xe8cf9c, midTint = 0xffffff)
 
       // En frente (+Z) el límite inferior queda sobre las cejas; en nuca (-Z) baja al cuello
       const frontness = smoothstep(-0.22, 0.22, sz);
-      const rzEff = rzBack * (1.0 - frontness) + rzFront * frontness;
-      const phiMax = 2.08 * (1.0 - frontness) + 1.06 * frontness;
+      const phiMax = 2.02 * (1.0 - frontness) + 1.02 * frontness;
       const phi = v * phiMax;
 
-      const sinP = Math.sin(phi);
-      const cosP = Math.cos(phi);
-
-      const x = sx * sinP * rx;
-      let y = cosP * ry + 0.006;
-      const z = sz * sinP * rzEff - 0.004;
+      evalScalpCapPoint(az, phi, scalpParams, ptOut);
+      const x = ptOut[0];
+      let y = ptOut[1];
+      const z = ptOut[2];
 
       if (z > 0.008) {
-        const hairlineMin = 0.058 + (1.0 - Math.min(1.0, Math.abs(sx))) * 0.012;
-        if (y < hairlineMin && v > 0.72) {
+        const hairlineMin = 0.064 + (1.0 - Math.min(1.0, Math.abs(sx))) * 0.012;
+        if (y < hairlineMin && v > 0.68) {
           y = hairlineMin;
         }
       }
@@ -491,7 +574,7 @@ function createScalpCapGeometry(isMale, rootTint = 0xe8cf9c, midTint = 0xffffff)
       uvs[idx * 2] = u;
       uvs[idx * 2 + 1] = 1.0 - v;
 
-      const mixK = smoothstep(-0.04, 0.13, y);
+      const mixK = smoothstep(-0.04, 0.14, y);
       _tmpC.copy(_rootCol).lerp(_midCol, 0.25 + mixK * 0.75);
       colors[idx * 3] = _tmpC.r;
       colors[idx * 3 + 1] = _tmpC.g;
@@ -564,8 +647,8 @@ export function createHairMantleGeometry(options = {}) {
 
   for (let r = 0; r <= rows; r++) {
     const t = r / rows;
-    const rx = 0.114 + smoothstep(0.0, 0.55, t) * (flareX * 0.62) + smoothstep(0.45, 1.0, t) * (flareX * 0.38);
-    const rz = 0.118 + smoothstep(0.0, 0.70, t) * flareZ;
+    const rx = 0.130 + smoothstep(0.28, 0.72, t) * (flareX * 0.62) + smoothstep(0.60, 1.0, t) * (flareX * 0.38);
+    const rz = 0.134 + smoothstep(0.24, 0.78, t) * flareZ;
     const zBias = -0.006 - smoothstep(0.08, 0.95, t) * 0.052;
     const sWaveZ = Math.sin(t * Math.PI * 2.2 - 0.35) * 0.020 * smoothstep(0.08, 0.92, t);
 
@@ -736,7 +819,7 @@ export function createConformingBangsSheet(styleId = 'princess_imperial_waves', 
   } = options;
 
   const p = getHeadParams(archetype);
-  const cols = 42;
+  const cols = 56;
   const rows = 12;
   const stride = cols + 1;
   const shellVerts = (rows + 1) * stride;
@@ -754,13 +837,15 @@ export function createConformingBangsSheet(styleId = 'princess_imperial_waves', 
   _tipCol.set(tipTint);
 
   const isMaleStyle = styleId === 'prince_royal_tousled' || styleId === 'court_noble_short' || archetype === 'male';
-  const peakCount = styleId === 'court_noble_short' ? 5.0 : 6.0;
+  const peakCount = styleId === 'court_noble_short' ? 6.0 : BANGS_SHADOW_SPEC.peakCount;
+  const angleSpan = BANGS_SHADOW_SPEC.angleSpan;
+  const xCoverage = BANGS_SHADOW_SPEC.xCoverageFactor;
   const partBias = styleId === 'princess_imperial_waves'
-    ? 0.10
+    ? BANGS_SHADOW_SPEC.partBias
     : styleId === 'prince_royal_tousled'
-      ? -0.08
+      ? -0.04
       : styleId === 'court_noble_short'
-        ? -0.14
+        ? -0.08
         : 0.0;
 
   for (let r = 0; r <= rows; r++) {
@@ -772,43 +857,43 @@ export function createConformingBangsSheet(styleId = 'princess_imperial_waves', 
     }
 
     const offset = 0.0060 + 0.0035 * Math.pow(v, 1.15);
-    const thickness = 0.0038 * (1.0 - v) + 0.0012 * v;
+    const thickness = 0.0036 * (1.0 - v) + 0.0012 * v;
     const swayW = v <= 0.35 ? 0.0 : clamp01(Math.pow((v - 0.35) / 0.65, 1.35) * 0.16);
 
     for (let c = 0; c <= cols; c++) {
       const u = c / cols;
-      const angle = -0.82 + u * 1.64;
+      const angle = -angleSpan + u * angleSpan * 2.0;
       const uCentered = (u - 0.5) * 2.0; // -1..+1
-      const templeDrop = Math.pow(Math.abs(uCentered), 1.85);
+      const templeDrop = Math.pow(Math.abs(uCentered), 2.2);
 
-      const yTop = (isMaleStyle ? 0.122 : 0.118) - templeDrop * 0.028;
+      const yTop = (isMaleStyle ? 0.124 : 0.120) - templeDrop * 0.026;
 
-      // 5-7 puntas en zigzag anime con raya suave y cejas/ojos despejados
+      // 7 puntas en zigzag anime cubriendo todo el ancho de la frente sin forma de ^
       const wavePhase = (u - 0.5 - partBias) * Math.PI * peakCount;
-      const zigzag = Math.pow(Math.abs(Math.sin(wavePhase)), 1.35);
-      const secondarySpike = Math.pow(Math.abs(Math.sin(wavePhase * 1.5 + 0.7)), 2.2) * 0.35;
+      const tipFactor = Math.pow(Math.abs(Math.sin(wavePhase)), 1.30);
+      const asymMod = 0.0022 * Math.sin(u * Math.PI * 3.0 + 0.4);
 
-      let yBottomCenter = isMaleStyle ? 0.044 : 0.048;
-      let peakDrop = isMaleStyle ? 0.024 : 0.022;
+      let yBottomBase = BANGS_SHADOW_SPEC.yBottomCenter;
+      let peakAmp = BANGS_SHADOW_SPEC.peakAmp;
       if (styleId === 'court_updo_bun' || styleId === 'coleta_alta') {
-        // Flequillo partido más abierto dejando frente central despejada
-        const centerPart = Math.exp(-Math.pow((u - 0.52) / 0.20, 2));
-        yBottomCenter = 0.054 + centerPart * 0.024;
-        peakDrop = 0.018;
+        const centerPart = Math.exp(-Math.pow((u - 0.52) / 0.18, 2));
+        yBottomBase = 0.036 + centerPart * 0.018;
+        peakAmp = 0.013;
       } else if (styleId === 'court_half_up' || styleId === 'trenza_lateral') {
-        yBottomCenter = 0.050 + Math.exp(-Math.pow((u - 0.46) / 0.22, 2)) * 0.016;
-        peakDrop = 0.020;
+        yBottomBase = 0.034 + Math.exp(-Math.pow((u - 0.46) / 0.20, 2)) * 0.012;
+        peakAmp = 0.014;
       } else if (styleId === 'court_noble_short') {
-        yBottomCenter = 0.052 + (u - 0.5) * 0.012;
-        peakDrop = 0.021;
+        yBottomBase = 0.036 + (u - 0.5) * 0.008;
+        peakAmp = 0.014;
       }
 
-      const yBottom = yBottomCenter - templeDrop * 0.052 - (zigzag + secondarySpike) * peakDrop;
+      const yBottom = Math.max(0.0308, yBottomBase + (1.0 - tipFactor) * peakAmp + asymMod);
       const y = yTop * (1.0 - v) + yBottom * v;
 
-      // X estrictamente dentro de la silueta frontal real del cráneo para mantener nz >= 0.62
+      // X cubre el frente completo hasta las sienes compensando topK * 0.06 del cráneo superior
       const yNorm = Math.min(0.92, Math.max(-0.85, y / (y >= 0 ? p.ryUpper : p.ryLower)));
-      const xMaxAtY = Math.sqrt(Math.max(0.08, 1.0 - yNorm * yNorm)) * p.rx * 0.88;
+      const topK = y > 0 ? smoothstep(0.0, 0.85, y / p.ryUpper) : 0.0;
+      const xMaxAtY = Math.sqrt(Math.max(0.08, 1.0 - yNorm * yNorm)) * p.rx * (1.0 + topK * 0.06) * xCoverage;
       const x = Math.sin(angle) * xMaxAtY;
 
       const surf = sampleHeadSurface(x, y, archetype);
@@ -819,12 +904,12 @@ export function createConformingBangsSheet(styleId = 'princess_imperial_waves', 
       const frontIdx = r * stride + c;
       const backIdx = shellVerts + frontIdx;
 
-      positions[frontIdx * 3] = x;
-      positions[frontIdx * 3 + 1] = y;
+      positions[frontIdx * 3] = surf.x;
+      positions[frontIdx * 3 + 1] = surf.y;
       positions[frontIdx * 3 + 2] = frontZ;
 
-      positions[backIdx * 3] = x;
-      positions[backIdx * 3 + 1] = y;
+      positions[backIdx * 3] = surf.x;
+      positions[backIdx * 3 + 1] = surf.y;
       positions[backIdx * 3 + 2] = backZ;
 
       uvs[frontIdx * 2] = u;
@@ -986,16 +1071,19 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     return [s.x + s.nx * outGap, y, s.z + s.nz * outGap];
   };
 
+  const scalpParams = SCALP_CAP_PARAMS[archetype];
+  const crownAnchorY = scalpParams.ry + scalpParams.yOffset;
+
   if (normalized === 'prince_royal_tousled' || normalized === 'court_noble_short') {
     // Nuca continua ceñida al cráneo para evitar huecos traseros
     addMesh(
       createHairMantleGeometry({
         cols: 20,
         rows: 10,
-        yTop: 0.088,
+        yTop: 0.092,
         yBot: -0.090,
         spanAngle: Math.PI * 1.04,
-        flareX: 0.010,
+        flareX: 0.008,
         flareZ: 0.008,
         swayMax: 0.14,
         phase: 0.2,
@@ -1006,15 +1094,15 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       hairMat
     );
 
-    // Flequillo delantero en lámina continua ceñida (+6-10 mm, <= 3.8 mm grosor, sin contorno)
+    // Flequillo delantero en lámina continua ceñida (+6-10 mm, <= 3.6 mm grosor, sin contorno)
     addConformingBangs();
 
     // 4 cuñas superiores/posteriores en S suave desde la coronilla hacia los laterales y nuca
     const crownWedges = [
-      { a: -0.78, w0: 0.038, w1: 0.009, swayX: -0.014 },
-      { a: -0.26, w0: 0.042, w1: 0.009, swayX: -0.008 },
-      { a: 0.26, w0: 0.042, w1: 0.009, swayX: 0.008 },
-      { a: 0.78, w0: 0.038, w1: 0.009, swayX: 0.014 }
+      { a: -0.78, w0: 0.036, w1: 0.009, swayX: -0.014 },
+      { a: -0.26, w0: 0.040, w1: 0.009, swayX: -0.008 },
+      { a: 0.26, w0: 0.040, w1: 0.009, swayX: 0.008 },
+      { a: 0.78, w0: 0.036, w1: 0.009, swayX: 0.014 }
     ];
     for (let i = 0; i < crownWedges.length; i++) {
       const cw = crownWedges[i];
@@ -1022,10 +1110,10 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       const cz = -Math.cos(cw.a * 0.60);
       strand(
         [
-          [sx * 0.040, 0.138, 0.004],
-          [sx * 0.088 + cw.swayX * 0.4, 0.122, cz * 0.072],
-          [sx * 0.108 - cw.swayX * 0.3, 0.058, cz * 0.116],
-          [sx * 0.102 + cw.swayX, -0.036, cz * 0.120]
+          [sx * 0.044, 0.152, 0.004],
+          [sx * 0.098 + cw.swayX * 0.4, 0.132, cz * 0.082],
+          [sx * 0.122 - cw.swayX * 0.3, 0.062, cz * 0.126],
+          [sx * 0.114 + cw.swayX, -0.036, cz * 0.128]
         ],
         cw.w0,
         cw.w1,
@@ -1038,66 +1126,68 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       );
     }
 
-    // 2 patillas ceñidas a sienes y mejillas mediante sampleHeadSurface
+    // 2 patillas despejadas fuera de la mejilla (|x| >= 0.098 en y ∈ [-0.06, +0.03])
     for (const s of [-1, 1]) {
       strand(
         [
-          surfacePt(s * 0.098, 0.056, 0.008),
-          surfacePt(s * 0.102, 0.008, 0.009),
-          surfacePt(s * 0.086, -0.044, 0.008)
+          surfacePt(s * 0.112, 0.058, 0.012),
+          surfacePt(s * 0.116, 0.006, 0.012),
+          surfacePt(s * 0.108, -0.046, 0.014)
         ],
-        0.022,
+        0.015,
         0.005,
-        0.007,
-        0.003,
+        0.0065,
+        0.0025,
         10,
         0.14,
         s * 1.3,
-        [s * 0.90, 0.0, 0.42]
+        [s * 0.94, 0.0, 0.34]
       );
     }
 
-    // Límite radial estricto <= 0.132 * 1.26 (<= 0.166m) en mechones masculinos
+    // Límite radial estricto en mechones masculinos respetando el nuevo casco anime
     clampHairGeometriesRadius(geometries, 0.1658);
-    return { group, crownAnchorY: 0.138, geometries };
+    return { group, crownAnchorY, scalpParams, geometries };
   }
 
   // Flequillo delantero ceñido común para todos los peinados femeninos
   addConformingBangs();
 
-  // Mechones de sien ceñidos que abrazan la curva de la mejilla en V
+  // Mechones de sien despejados fuera de las mejillas (|x| >= 0.098 en y ∈ [-0.06, +0.03])
   const templeLocks = () => {
     for (const s of [-1, 1]) {
       strand(
         [
-          surfacePt(s * 0.088, 0.064, 0.008),
-          surfacePt(s * 0.096, 0.006, 0.009),
-          surfacePt(s * 0.080, -0.056, 0.009),
-          [s * 0.092, -0.105, 0.048]
+          surfacePt(s * 0.108, 0.060, 0.012),
+          surfacePt(s * 0.112, 0.000, 0.012),
+          surfacePt(s * 0.104, -0.050, 0.014),
+          [s * 0.106, -0.105, 0.034]
         ],
-        0.022,
+        0.015,
         0.005,
-        0.007,
+        0.0065,
         0.0025,
         12,
         0.24,
         s * 0.95,
-        [s * 0.72, 0.0, 0.68]
+        [s * 0.94, 0.0, 0.34]
       );
     }
   };
 
+  // Casco capilar (0) + lámina de flequillo (1) + manto trasero arriba (y >= -0.02)
+  // Ahora los mechones traseros mantienen ancho ceñido en la zona craneal (y > -0.10) y florecen bajo los hombros
   if (normalized === 'princess_imperial_waves') {
-    // 1. Manto trasero base continuo limpio y ceñido
+    // 1. Manto trasero base continuo limpio y ceñido al nuevo casco (rx=0.130)
     addMesh(
       createHairMantleGeometry({
         cols: 34,
         rows: 22,
-        yTop: 0.095,
+        yTop: 0.098,
         yBot: -0.58,
         spanAngle: Math.PI * 1.10,
-        flareX: 0.084,
-        flareZ: 0.052,
+        flareX: 0.072,
+        flareZ: 0.050,
         swayMax: 0.92,
         phase: 0.4,
         rootTint,
@@ -1110,32 +1200,40 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
 
     templeLocks();
 
-    // 2. 2 mechones laterales grandes en S (izq/der) ceñidos a sien/mejilla antes de caer sobre el pecho
+    // 2. 2 mechones laterales en S (izq/der) rodeando por fuera la mejilla (x = ±0.110..0.126, w <= 0.017 en cara)
     for (const s of [-1, 1]) {
-      strand(
+      const sideLockGeo = createHairStrandGeometry(
         [
-          surfacePt(s * 0.096, 0.058, 0.008),
-          surfacePt(s * 0.098, -0.028, 0.012),
-          [s * 0.122, -0.188, 0.096],
-          [s * 0.152, -0.352, 0.114],
-          [s * 0.132, -0.502, 0.100]
+          surfacePt(s * 0.110, 0.058, 0.013),
+          [s * 0.124, -0.028, 0.020],
+          [s * 0.130, -0.188, 0.094],
+          [s * 0.156, -0.352, 0.114],
+          [s * 0.136, -0.502, 0.100]
         ],
-        0.038,
-        0.007,
-        0.011,
-        0.004,
-        20,
-        0.85,
-        1.3 * s,
-        [s * 0.60, 0.04, 0.79]
+        (t) => {
+          if (t < 0.28) return 0.015;
+          if (t < 0.52) return 0.015 + ((t - 0.28) / 0.24) * 0.013;
+          return 0.028 * (1.0 - ((t - 0.52) / 0.48) * 0.75);
+        },
+        (t) => 0.0085 * (1.0 - t) + 0.004 * t,
+        {
+          segments: 20,
+          swayMax: 0.85,
+          phase: 1.3 * s,
+          rootTint,
+          midTint,
+          tipTint,
+          outwardHint: [s * 0.90, 0.04, 0.43]
+        }
       );
+      addMesh(sideLockGeo, hairMat, true);
     }
 
     // 3. 8 mechones traseros grandes en S en cascada elegante hasta debajo de la cintura (yBot ~ -0.60)
     const backStrandCount = 8;
     const spanAngle = Math.PI * 1.10;
-    const flareX = 0.086;
-    const flareZ = 0.054;
+    const flareX = 0.074;
+    const flareZ = 0.052;
     const tNodes = [0.04, 0.28, 0.54, 0.78, 1.0];
 
     for (let i = 0; i < backStrandCount; i++) {
@@ -1144,17 +1242,17 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       const sx = Math.sin(ang);
       const sz = Math.cos(ang);
       const sideArch = 1.0 - 0.16 * Math.pow(2.0 * u - 1.0, 2.0);
-      const offsetOut = 0.011 + (i % 2) * 0.003;
+      const offsetOut = 0.007 + (i % 2) * 0.002;
       const pts = [];
 
       for (let k = 0; k < tNodes.length; k++) {
         const t = tNodes[k];
-        const rx = 0.114 + smoothstep(0.0, 0.55, t) * (flareX * 0.62) + smoothstep(0.45, 1.0, t) * (flareX * 0.38);
-        const rz = 0.118 + smoothstep(0.0, 0.70, t) * flareZ;
+        const rx = 0.120 + smoothstep(0.32, 0.76, t) * (flareX * 0.62) + smoothstep(0.64, 1.0, t) * (flareX * 0.38);
+        const rz = 0.128 + smoothstep(0.28, 0.80, t) * flareZ;
         const zBias = -0.006 - smoothstep(0.08, 0.95, t) * 0.052;
         const sWaveZ = Math.sin(t * Math.PI * 2.2 - 0.35) * 0.026 * smoothstep(0.06, 0.92, t);
-        const sWaveX = Math.sin(t * Math.PI * 1.9 + (i % 2) * 0.30) * 0.016 * t * Math.sin(u * Math.PI);
-        const y = 0.095 + (-0.605 - 0.095) * t * sideArch;
+        const sWaveX = Math.sin(t * Math.PI * 1.9 + (i % 2) * 0.30) * 0.010 * smoothstep(0.30, 0.95, t) * Math.sin(u * Math.PI);
+        const y = 0.098 + (-0.605 - 0.098) * t * sideArch;
         pts.push([
           sx * (rx + offsetOut) + sWaveX,
           y,
@@ -1162,7 +1260,7 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
         ]);
       }
 
-      const w0 = i === 3 || i === 4 ? 0.054 : (i === 2 || i === 5 ? 0.052 : 0.048);
+      const w0 = i === 3 || i === 4 ? 0.048 : (i === 2 || i === 5 ? 0.042 : 0.022);
       const w1 = i % 2 === 0 ? 0.007 : 0.008;
       strand(
         pts,
@@ -1177,7 +1275,7 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       );
     }
 
-    return { group, crownAnchorY: 0.136, geometries };
+    return { group, crownAnchorY, scalpParams, geometries };
   }
 
   if (normalized === 'court_updo_bun') {
@@ -1188,10 +1286,10 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       createHairMantleGeometry({
         cols: 24,
         rows: 10,
-        yTop: 0.096,
+        yTop: 0.098,
         yBot: -0.070,
         spanAngle: Math.PI * 1.06,
-        flareX: 0.009,
+        flareX: 0.008,
         flareZ: 0.008,
         swayMax: 0.10,
         phase: 0.1,
@@ -1202,35 +1300,35 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       hairMat
     );
 
-    // Barridos laterales ceñidos subiendo hacia el moño
+    // Barridos laterales ceñidos subiendo hacia el moño por fuera de la mejilla
     for (const s of [-1, 1]) {
       strand(
         [
-          surfacePt(s * 0.102, 0.058, 0.007),
-          [s * 0.094, 0.108, -0.052],
-          [s * 0.034, 0.148, -0.088]
+          surfacePt(s * 0.112, 0.062, 0.012),
+          [s * 0.108, 0.112, -0.058],
+          [s * 0.036, 0.158, -0.098]
         ],
-        0.038,
+        0.034,
         0.015,
         0.012,
         0.006,
         12,
         0.05,
         2.0 + s,
-        [s * 0.6, 0.55, -0.58]
+        [s * 0.65, 0.55, -0.52]
       );
     }
 
     // Núcleo sólido del moño alto + 6 cintas anchas limpias envolventes para lineart
     const bunGeo = new THREE.SphereGeometry(0.066, 22, 16);
     bunGeo.scale(1.04, 0.88, 1.0);
-    bunGeo.translate(0, 0.170, -0.086);
+    bunGeo.translate(0, 0.180, -0.098);
     const bunPos = bunGeo.attributes.position;
     const bunCol = new Float32Array(bunPos.count * 3);
     _rootCol.set(rootTint);
     _midCol.set(midTint);
     for (let i = 0; i < bunPos.count; i++) {
-      const k = smoothstep(0.11, 0.23, bunPos.getY(i));
+      const k = smoothstep(0.12, 0.24, bunPos.getY(i));
       _tmpC.copy(_rootCol).lerp(_midCol, 0.35 + k * 0.65);
       bunCol[i * 3] = _tmpC.r;
       bunCol[i * 3 + 1] = _tmpC.g;
@@ -1248,10 +1346,10 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       const r1 = 0.070;
       strand(
         [
-          [Math.cos(a) * r0, 0.132, -0.086 + Math.sin(a) * r0],
-          [Math.cos(a + 0.85) * r1, 0.170, -0.086 + Math.sin(a + 0.85) * r1],
-          [Math.cos(a + 1.75) * r0 * 0.78, 0.206, -0.086 + Math.sin(a + 1.75) * r0 * 0.78],
-          [Math.cos(a + 2.55) * 0.024, 0.218, -0.086 + Math.sin(a + 2.55) * 0.024]
+          [Math.cos(a) * r0, 0.142, -0.098 + Math.sin(a) * r0],
+          [Math.cos(a + 0.85) * r1, 0.180, -0.098 + Math.sin(a + 0.85) * r1],
+          [Math.cos(a + 1.75) * r0 * 0.78, 0.216, -0.098 + Math.sin(a + 1.75) * r0 * 0.78],
+          [Math.cos(a + 2.55) * 0.024, 0.228, -0.098 + Math.sin(a + 2.55) * 0.024]
         ],
         0.040,
         0.014,
@@ -1265,11 +1363,11 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     }
 
     const bunRing = addMesh(new THREE.TorusGeometry(0.068, 0.007, 8, 22), goldMat);
-    bunRing.position.set(0, 0.143, -0.086);
+    bunRing.position.set(0, 0.153, -0.098);
     bunRing.rotation.x = Math.PI / 2;
     const pin = addMesh(new THREE.OctahedronGeometry(0.017, 0), gemMat);
-    pin.position.set(0.068, 0.186, -0.103);
-    return { group, crownAnchorY: 0.135, geometries };
+    pin.position.set(0.068, 0.196, -0.115);
+    return { group, crownAnchorY, scalpParams, geometries };
   }
 
   if (normalized === 'court_half_up') {
@@ -1280,11 +1378,11 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       createHairMantleGeometry({
         cols: 34,
         rows: 22,
-        yTop: 0.090,
+        yTop: 0.096,
         yBot: -0.34,
         spanAngle: Math.PI * 1.06,
-        flareX: 0.056,
-        flareZ: 0.042,
+        flareX: 0.048,
+        flareZ: 0.040,
         swayMax: 0.74,
         phase: 0.3,
         rootTint,
@@ -1295,40 +1393,44 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       true
     );
 
-    // Bandas laterales ceñidas semirrecogidas hacia el pasador trasero + mechones frontales en S
+    // Bandas laterales semirrecogidas hacia atrás + mechones frontales en S fuera de mejillas
     for (const s of [-1, 1]) {
       strand(
         [
-          surfacePt(s * 0.102, 0.060, 0.008),
-          [s * 0.122, 0.034, -0.052],
-          [s * 0.058, 0.018, -0.134],
-          [0, 0.012, -0.146]
+          surfacePt(s * 0.112, 0.062, 0.012),
+          [s * 0.132, 0.036, -0.056],
+          [s * 0.064, 0.018, -0.146],
+          [0, 0.012, -0.160]
         ],
-        0.038,
+        0.032,
         0.014,
         0.012,
         0.006,
         12,
         0.12,
         s * 1.1,
-        [s * 0.5, 0.25, -0.82]
+        [s * 0.55, 0.25, -0.78]
       );
-      strand(
+      const halfSideGeo = createHairStrandGeometry(
         [
-          surfacePt(s * 0.096, 0.050, 0.008),
-          surfacePt(s * 0.098, -0.032, 0.010),
-          [s * 0.118, -0.132, 0.070],
-          [s * 0.130, -0.212, 0.068]
+          surfacePt(s * 0.110, 0.054, 0.013),
+          [s * 0.124, -0.032, 0.018],
+          [s * 0.128, -0.132, 0.068],
+          [s * 0.136, -0.212, 0.068]
         ],
-        0.034,
-        0.007,
-        0.010,
-        0.004,
-        14,
-        0.60,
-        2.4 + s,
-        [s * 0.65, 0.05, 0.75]
+        (t) => (t < 0.35 ? 0.016 : 0.016 + (t - 0.35) * 0.014) * (1.0 - Math.pow(t, 2.2) * 0.65),
+        (t) => 0.0085 * (1.0 - t) + 0.004 * t,
+        {
+          segments: 14,
+          swayMax: 0.60,
+          phase: 2.4 + s,
+          rootTint,
+          midTint,
+          tipTint,
+          outwardHint: [s * 0.90, 0.04, 0.43]
+        }
       );
+      addMesh(halfSideGeo, hairMat, true);
     }
 
     // 5 mechones anchos limpios en S sobre la cascada trasera
@@ -1340,10 +1442,10 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       const wave = Math.sin(i * 1.7) * 0.016;
       strand(
         [
-          [sx * 0.120, 0.058, sz * 0.122 - 0.008],
-          [sx * 0.142, -0.065, sz * 0.146 - 0.018],
-          [sx * 0.158 + wave, -0.205, sz * 0.164 - 0.030],
-          [sx * 0.152 - wave * 0.6, -0.335, sz * 0.158 - 0.036]
+          [sx * 0.134, 0.058, sz * 0.136 - 0.008],
+          [sx * 0.150, -0.065, sz * 0.154 - 0.018],
+          [sx * 0.164 + wave, -0.205, sz * 0.170 - 0.030],
+          [sx * 0.158 - wave * 0.6, -0.335, sz * 0.164 - 0.036]
         ],
         0.048,
         0.009,
@@ -1357,11 +1459,11 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     }
 
     const bow = addMesh(new THREE.TorusGeometry(0.024, 0.006, 8, 16), ribbonMat);
-    bow.position.set(0, 0.014, -0.150);
+    bow.position.set(0, 0.014, -0.162);
     bow.scale.set(1.3, 0.75, 0.8);
     const jewel = addMesh(new THREE.OctahedronGeometry(0.016, 0), gemMat);
-    jewel.position.set(0, 0.014, -0.158);
-    return { group, crownAnchorY: 0.135, geometries };
+    jewel.position.set(0, 0.014, -0.170);
+    return { group, crownAnchorY, scalpParams, geometries };
   }
 
   if (normalized === 'coleta_alta') {
@@ -1372,10 +1474,10 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       createHairMantleGeometry({
         cols: 24,
         rows: 10,
-        yTop: 0.094,
+        yTop: 0.098,
         yBot: -0.072,
         spanAngle: Math.PI * 1.06,
-        flareX: 0.009,
+        flareX: 0.008,
         flareZ: 0.008,
         swayMax: 0.12,
         phase: 0.15,
@@ -1387,10 +1489,10 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     );
 
     const claspRing = addMesh(new THREE.TorusGeometry(0.034, 0.010, 8, 18), goldMat);
-    claspRing.position.set(0, 0.115, -0.120);
+    claspRing.position.set(0, 0.118, -0.134);
     claspRing.rotation.x = 0.65;
     const claspGem = addMesh(new THREE.OctahedronGeometry(0.016, 0), gemMat);
-    claspGem.position.set(0, 0.128, -0.146);
+    claspGem.position.set(0, 0.132, -0.160);
 
     // 8 mechones anchos limpios en S formando la cascada de la coleta alta
     for (let i = 0; i < 8; i++) {
@@ -1398,11 +1500,11 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
       const sx = Math.cos(a) * 0.026;
       const sy = Math.sin(a) * 0.022;
       const outX = Math.cos(a) * 0.084;
-      const outZ = -0.193 - Math.abs(Math.sin(a)) * 0.028;
+      const outZ = -0.205 - Math.abs(Math.sin(a)) * 0.028;
       strand(
         [
-          [sx * 0.5, 0.118 + sy * 0.4, -0.118],
-          [outX * 0.65, 0.085 + sy * 0.7, outZ],
+          [sx * 0.5, 0.122 + sy * 0.4, -0.132],
+          [outX * 0.65, 0.088 + sy * 0.7, outZ],
           [outX * 1.06, -0.115, outZ - 0.026],
           [outX * 0.84, -0.325, outZ + 0.016],
           [outX * 0.62, -0.480, outZ + 0.024]
@@ -1417,7 +1519,7 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
         [Math.cos(a) * 0.65, 0.15, -0.75]
       );
     }
-    return { group, crownAnchorY: 0.136, geometries };
+    return { group, crownAnchorY, scalpParams, geometries };
   }
 
   // 'trenza_lateral'
@@ -1426,10 +1528,10 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     createHairMantleGeometry({
       cols: 24,
       rows: 10,
-      yTop: 0.094,
+      yTop: 0.098,
       yBot: -0.092,
       spanAngle: Math.PI * 1.06,
-      flareX: 0.012,
+      flareX: 0.010,
       flareZ: 0.010,
       swayMax: 0.16,
       phase: 0.2,
@@ -1447,9 +1549,9 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
     const sz = Math.cos(ang);
     strand(
       [
-        [sx * 0.106, 0.068, sz * 0.112 - 0.008],
-        [sx * 0.122 + 0.036, -0.025, sz * 0.124 - 0.010],
-        [0.102 + u * 0.024, -0.105, -0.020 + u * 0.050]
+        [sx * 0.122, 0.068, sz * 0.126 - 0.008],
+        [sx * 0.132 + 0.036, -0.025, sz * 0.136 - 0.010],
+        [0.108 + u * 0.024, -0.105, -0.020 + u * 0.050]
       ],
       0.044,
       0.018,
@@ -1481,91 +1583,130 @@ export function buildVolumetricHair(styleId = 'princess_imperial_waves', options
   braidTie.rotation.x = Math.PI / 2;
   const braidGem = addMesh(new THREE.OctahedronGeometry(0.013, 0), gemMat);
   braidGem.position.set(0.128, -0.395, 0.070);
-  return { group, crownAnchorY: 0.135, geometries };
+  return { group, crownAnchorY, scalpParams, geometries };
 }
 
 /**
- * Construye una tiara fina de oro rosa y cristales ceñida a la coronilla (y ~ 0.135-0.155),
- * o corona imperial esculpida.
+ * Construye una tiara fina de oro rosa y cristales ceñida a +4 mm sobre la superficie real
+ * del casco capilar activo (sampleScalpCapSurface), o corona imperial esculpida.
  */
 export function buildRoyalHeadpiece(type = 'tiara', materials = {}, options = {}) {
   const goldMat = materials.roseGold;
   const gemMat = materials.crystal;
   const geometries = [];
   const track = options.track || ((g) => { geometries.push(g); return g; });
+  const scalpParams = options.scalpParams || SCALP_CAP_PARAMS[options.archetype === 'male' ? 'male' : 'female'];
+  const anchorOffsetY = options.localToCrownAnchor
+    ? (options.crownAnchorY ?? (scalpParams.ry + scalpParams.yOffset))
+    : 0.0;
   const group = new THREE.Group();
 
-  if (type === 'tiara') {
-    // Aro fino de oro rosa ceñido a la coronilla del nuevo cráneo (rzFront = 0.094, ryUpper = 0.130)
-    const bandCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.110, 0.098, 0.004),
-      new THREE.Vector3(-0.088, 0.125, 0.040),
-      new THREE.Vector3(0.0, 0.138, 0.062),
-      new THREE.Vector3(0.088, 0.125, 0.040),
-      new THREE.Vector3(0.110, 0.098, 0.004)
-    ]);
-    group.add(new THREE.Mesh(track(new THREE.TubeGeometry(bandCurve, 26, 0.0042, 8, false)), goldMat));
+  const capPt = (x, z, gap = 0.004) => {
+    const s = sampleScalpCapSurface(x, z, scalpParams);
+    return {
+      pos: new THREE.Vector3(
+        s.x + s.nx * gap,
+        s.y + s.ny * gap - anchorOffsetY,
+        s.z + s.nz * gap
+      ),
+      surf: s
+    };
+  };
 
-    // 5 arcos de filigrana con volutas simétricas
-    const arches = [
-      { x0: -0.080, x1: -0.042, h: 0.024, z: 0.044 },
-      { x0: -0.044, x1: -0.012, h: 0.036, z: 0.055 },
-      { x0: -0.018, x1: 0.018, h: 0.054, z: 0.062 },
-      { x0: 0.012, x1: 0.044, h: 0.036, z: 0.055 },
-      { x0: 0.042, x1: 0.080, h: 0.024, z: 0.044 }
-    ];
-    for (const a of arches) {
-      const xm = (a.x0 + a.x1) * 0.5;
-      const yBase = 0.138 - Math.abs(xm) * 0.34;
-      const arcCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(a.x0, yBase - 0.006, a.z - 0.004),
-        new THREE.Vector3(xm, yBase + a.h, a.z + 0.006),
-        new THREE.Vector3(a.x1, yBase - 0.006, a.z - 0.004)
-      ]);
-      group.add(new THREE.Mesh(track(new THREE.TubeGeometry(arcCurve, 14, 0.0030, 6, false)), goldMat));
+  if (type === 'tiara') {
+    const bandSamples = [];
+    const bandPoints = [];
+    const bandCount = 8;
+    for (let i = 0; i <= bandCount; i++) {
+      const t = (i / bandCount) * 2.0 - 1.0;
+      const ang = t * 1.48;
+      const tx = Math.sin(ang) * (scalpParams.rx * 0.85);
+      const tz = Math.cos(ang) * (scalpParams.rzFront * 0.54) + (scalpParams.zOffset ?? -0.004);
+      const pt = capPt(tx, tz, 0.004);
+      bandSamples.push(pt);
+      bandPoints.push(pt.pos);
     }
 
-    // Gema central tipo lágrima/cristal HDR y perlas laterales
-    const centerGem = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.020, 1)), gemMat);
-    centerGem.scale.set(0.75, 1.35, 0.55);
-    centerGem.position.set(0, 0.178, 0.066);
+    const bandCurve = new THREE.CatmullRomCurve3(bandPoints, false, 'centripetal');
+    const bandMesh = new THREE.Mesh(track(new THREE.TubeGeometry(bandCurve, 32, 0.0038, 8, false)), goldMat);
+    bandMesh.name = 'tiara_band';
+    group.add(bandMesh);
+    group.userData.bandPoints = bandPoints;
+
+    // 5 arcos de filigrana bajos y proporcionados anclados directamente al aro
+    const archSpecs = [
+      { t0: -0.72, t1: -0.40, h: 0.009 },
+      { t0: -0.42, t1: -0.14, h: 0.015 },
+      { t0: -0.16, t1: 0.16, h: 0.022 },
+      { t0: 0.14, t1: 0.42, h: 0.015 },
+      { t0: 0.40, t1: 0.72, h: 0.009 }
+    ];
+    for (const a of archSpecs) {
+      const tm = (a.t0 + a.t1) * 0.5;
+      const p0 = bandCurve.getPointAt((a.t0 + 1.0) * 0.5);
+      const pm = bandCurve.getPointAt((tm + 1.0) * 0.5);
+      const p1 = bandCurve.getPointAt((a.t1 + 1.0) * 0.5);
+      const arcCurve = new THREE.CatmullRomCurve3([
+        p0,
+        new THREE.Vector3(pm.x, pm.y + a.h, pm.z + 0.003),
+        p1
+      ]);
+      group.add(new THREE.Mesh(track(new THREE.TubeGeometry(arcCurve, 14, 0.0028, 6, false)), goldMat));
+    }
+
+    // Gema central compacta (+1.8 cm sobre el punto central del aro) y 4 cristales laterales
+    const centerPt = bandCurve.getPointAt(0.5);
+    const centerGem = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.013, 1)), gemMat);
+    centerGem.scale.set(0.72, 1.22, 0.55);
+    centerGem.position.set(centerPt.x, centerPt.y + 0.018, centerPt.z + 0.003);
     group.add(centerGem);
 
-    const sideGeo = track(new THREE.OctahedronGeometry(0.010, 0));
+    const sideGeo = track(new THREE.OctahedronGeometry(0.0085, 0));
     for (const s of [-1, 1]) {
+      const p1 = bandCurve.getPointAt(0.5 + s * 0.14);
       const g1 = new THREE.Mesh(sideGeo, gemMat);
-      g1.position.set(s * 0.032, 0.162, 0.058);
+      g1.position.set(p1.x, p1.y + 0.013, p1.z + 0.002);
+      const p2 = bandCurve.getPointAt(0.5 + s * 0.28);
       const g2 = new THREE.Mesh(sideGeo, gemMat);
       g2.scale.setScalar(0.78);
-      g2.position.set(s * 0.062, 0.142, 0.045);
+      g2.position.set(p2.x, p2.y + 0.008, p2.z + 0.001);
       group.add(g1, g2);
     }
     return { group, geometries };
   }
 
-  // Corona Imperial ceñida a la nueva bóveda craneal
-  group.position.set(0, 0.140, -0.006);
-  const rimCurve = [];
-  for (let i = 0; i <= 24; i++) {
+  // Corona Imperial ceñida a +4 mm sobre la bóveda del casco capilar activo
+  const rimPts = [];
+  const zOff = scalpParams.zOffset ?? -0.004;
+  const ringRx = scalpParams.rx * 0.68;
+  const ringRz = scalpParams.rzBack * 0.68;
+  for (let i = 0; i < 24; i++) {
     const a = (i / 24) * TAU;
-    rimCurve.push(new THREE.Vector3(Math.sin(a) * 0.094, 0, Math.cos(a) * 0.092));
+    const pt = capPt(Math.sin(a) * ringRx, Math.cos(a) * ringRz + zOff, 0.004);
+    rimPts.push(pt.pos);
   }
-  const baseBand = new THREE.Mesh(track(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rimCurve, true), 32, 0.007, 8, true)), goldMat);
+  const rimCurve = new THREE.CatmullRomCurve3(rimPts, true);
+  const baseBand = new THREE.Mesh(track(new THREE.TubeGeometry(rimCurve, 32, 0.006, 8, true)), goldMat);
+  baseBand.name = 'corona_band';
   group.add(baseBand);
+  group.userData.bandPoints = rimPts;
 
-  const gemGeo = track(new THREE.OctahedronGeometry(0.013, 0));
+  const gemGeo = track(new THREE.OctahedronGeometry(0.011, 0));
   for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU;
-    const x = Math.sin(a) * 0.093;
-    const z = Math.cos(a) * 0.091;
+    const u0 = ((i - 0.36) / 6 + 1.0) % 1.0;
+    const um = i / 6;
+    const u1 = (i + 0.36) / 6 % 1.0;
+    const p0 = rimCurve.getPointAt(u0);
+    const pm = rimCurve.getPointAt(um);
+    const p1 = rimCurve.getPointAt(u1);
     const arch = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.sin(a - 0.36) * 0.092, 0.002, Math.cos(a - 0.36) * 0.090),
-      new THREE.Vector3(x * 1.04, 0.054, z * 1.04),
-      new THREE.Vector3(Math.sin(a + 0.36) * 0.092, 0.002, Math.cos(a + 0.36) * 0.090)
+      p0,
+      new THREE.Vector3(pm.x * 1.04, pm.y + 0.034, pm.z * 1.04),
+      p1
     ]);
-    group.add(new THREE.Mesh(track(new THREE.TubeGeometry(arch, 12, 0.0038, 6, false)), goldMat));
+    group.add(new THREE.Mesh(track(new THREE.TubeGeometry(arch, 12, 0.0034, 6, false)), goldMat));
     const gem = new THREE.Mesh(gemGeo, gemMat);
-    gem.position.set(x * 1.04, 0.062, z * 1.04);
+    gem.position.set(pm.x * 1.04, pm.y + 0.040, pm.z * 1.04);
     group.add(gem);
   }
   return { group, geometries };
@@ -1575,19 +1716,42 @@ export function buildRoyalHeadpiece(type = 'tiara', materials = {}, options = {}
  * Construye los 5 accesorios acoplables 3D (tiara, corona, gafas, bolso, cetro)
  * compatibles con el catálogo y CharacterRig.
  */
-export function buildStylizedAccessories(pivots, materials, track) {
+export function buildStylizedAccessories(pivots, materials, track, options = {}) {
   const nodes = {};
   const headVisual = pivots.headVisual || pivots.head;
+  const crownAnchor = pivots.crownAnchor || headVisual;
   const leftForearm = pivots.forearmL;
   const rightForearm = pivots.forearmR;
+  const includeHeadpieces = options.includeHeadpieces !== false;
 
-  const tiaraRes = buildRoyalHeadpiece('tiara', materials, { track });
-  headVisual.add(tiaraRes.group);
-  nodes.tiara = tiaraRes.group;
+  if (includeHeadpieces) {
+    const archetype = options.archetype || (options.isMale ? 'male' : 'female');
+    const scalpParams = options.scalpParams || SCALP_CAP_PARAMS[archetype];
+    const crownAnchorY = options.crownAnchorY ?? (scalpParams.ry + scalpParams.yOffset);
+    if (pivots.crownAnchor) {
+      pivots.crownAnchor.position.y = crownAnchorY;
+    }
 
-  const coronaRes = buildRoyalHeadpiece('corona', materials, { track });
-  headVisual.add(coronaRes.group);
-  nodes.corona = coronaRes.group;
+    const tiaraRes = buildRoyalHeadpiece('tiara', materials, {
+      track,
+      scalpParams,
+      archetype,
+      crownAnchorY,
+      localToCrownAnchor: Boolean(pivots.crownAnchor)
+    });
+    crownAnchor.add(tiaraRes.group);
+    nodes.tiara = tiaraRes.group;
+
+    const coronaRes = buildRoyalHeadpiece('corona', materials, {
+      track,
+      scalpParams,
+      archetype,
+      crownAnchorY,
+      localToCrownAnchor: Boolean(pivots.crownAnchor)
+    });
+    crownAnchor.add(coronaRes.group);
+    nodes.corona = coronaRes.group;
+  }
 
   // Gafas Chic con montura oro rosa curvada ceñida al nuevo plano frontal (z ~ 0.099-0.105)
   const gafas = new THREE.Group();

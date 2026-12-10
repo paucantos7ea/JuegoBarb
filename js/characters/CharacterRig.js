@@ -4,9 +4,10 @@ import { buildStylizedSkeleton, initCharacterVertexAttributes } from './Characte
 import {
   createStylizedHeadGeometry,
   buildVolumetricHair,
+  buildRoyalHeadpiece,
   buildStylizedAccessories
 } from './CharacterFaceHair.js';
-import { FACE_UV, createFaceTextureSet } from './CharacterFaceAtlas.js';
+import { FACE_UV, getFaceUV, createFaceTextureSet } from './CharacterFaceAtlas.js';
 import {
   COURT_PALETTES,
   getCoutureTextures,
@@ -63,6 +64,7 @@ export class CharacterRig {
   #bodyGroup = null;
   #headGroup = null;
   #headVisual = null;
+  #crownAnchor = null;
   #hairGroup = null;
   #outfitGroup = null;
   #leftShoulder = null;
@@ -176,6 +178,7 @@ export class CharacterRig {
     // Cabeza estilizada anime/RPG 3D con aSmoothNormal y atlas 1024x1024
     this.#headGroup = p.head;
     this.#headVisual = p.headVisual || p.head;
+    this.#crownAnchor = p.crownAnchor || null;
     const headGeo = this.#track(createStylizedHeadGeometry(this.#isMale ? 'male' : 'female'));
     const headMesh = new THREE.Mesh(headGeo, this.#materials.face);
     headMesh.castShadow = true;
@@ -190,7 +193,10 @@ export class CharacterRig {
     this.#outfitGroup = new THREE.Group();
     this.#spineInner.add(this.#outfitGroup);
 
-    this.#accessoryNodes = buildStylizedAccessories(p, this.#materials, (g) => this.#track(g));
+    this.#accessoryNodes = buildStylizedAccessories(p, this.#materials, (g) => this.#track(g), {
+      includeHeadpieces: false,
+      isMale: this.#isMale
+    });
     for (const accNode of Object.values(this.#accessoryNodes)) {
       this.#mergeAndUntrack(accNode, true);
     }
@@ -553,7 +559,10 @@ export class CharacterRig {
     const mu = this.#motionUniforms;
 
     m.skin = createCharacterMaterial('skin', { color: 0xfbe0d2 }, mu);
-    m.face = createCharacterMaterial('face', { color: 0xffffff, faceUV: FACE_UV }, mu);
+    m.face = createCharacterMaterial('face', {
+      color: 0xffffff,
+      faceUV: getFaceUV(this.#isMale ? 'male' : 'female')
+    }, mu);
     m.hair = createCharacterMaterial('hair', { color: 0xf0c975 }, mu);
 
     // Corpiño/levita sin textura de dobladillo; falda usa m.primary con bordado imperial
@@ -600,6 +609,11 @@ export class CharacterRig {
       for (const c of [...this.#hairGroup.children]) {
         if (!this.#hairSkipSet?.has(c)) this.#hairGroup.remove(c);
       }
+    }
+    if (this.#crownAnchor) {
+      for (const c of [...this.#crownAnchor.children]) this.#crownAnchor.remove(c);
+      delete this.#accessoryNodes.tiara;
+      delete this.#accessoryNodes.corona;
     }
     for (const g of this.#dynamicGeos) g.dispose();
     this.#dynamicGeos.length = 0;
@@ -699,6 +713,12 @@ export class CharacterRig {
     m.face.color.setHex(0xffffff);
     if (m.face.userData.uBlinkMap) m.face.userData.uBlinkMap.value = faceTex.blinkMap;
     if (m.face.userData.uHasBlinkMap) m.face.userData.uHasBlinkMap.value = 1.0;
+    const eyeUV = faceTex.eyeBoundsUV || FACE_UV;
+    if (m.face.userData.uEyeCenterU) m.face.userData.uEyeCenterU.value = eyeUV.eyeCenterU;
+    if (m.face.userData.uEyeCenterV) m.face.userData.uEyeCenterV.value = eyeUV.eyeCenterV;
+    if (m.face.userData.uEyeDxU) m.face.userData.uEyeDxU.value = eyeUV.eyeDxU;
+    if (m.face.userData.uEyeHalfU) m.face.userData.uEyeHalfU.value = eyeUV.eyeHalfU;
+    if (m.face.userData.uEyeHalfV) m.face.userData.uEyeHalfV.value = eyeUV.eyeHalfV;
     m.face.needsUpdate = true;
 
     // Texturas textiles PBR cacheadas
@@ -872,6 +892,40 @@ export class CharacterRig {
       if (c.isMesh && !c.userData?.noOutline && !c.userData?.isOutline) {
         c.userData.outlineColor = hairOutlineHex;
       }
+    }
+
+    // B12: Conecta crownAnchorY y scalpParams del peinado activo para ceñir tiara y corona a +4 mm
+    const anchorY = typeof hairRes.crownAnchorY === 'number'
+      ? hairRes.crownAnchorY
+      : (this.#isMale ? 0.159 : 0.156);
+    if (this.#crownAnchor) {
+      this.#crownAnchor.position.set(0, anchorY, 0);
+      const archetype = this.#isMale ? 'male' : 'female';
+      const trackDyn = (g) => {
+        this.#dynamicGeos.push(g);
+        return g;
+      };
+      const tiaraRes = buildRoyalHeadpiece('tiara', m, {
+        scalpParams: hairRes.scalpParams,
+        archetype,
+        crownAnchorY: anchorY,
+        localToCrownAnchor: true,
+        track: trackDyn
+      });
+      this.#mergeDynamicGroup(tiaraRes.group);
+      this.#crownAnchor.add(tiaraRes.group);
+      this.#accessoryNodes.tiara = tiaraRes.group;
+
+      const coronaRes = buildRoyalHeadpiece('corona', m, {
+        scalpParams: hairRes.scalpParams,
+        archetype,
+        crownAnchorY: anchorY,
+        localToCrownAnchor: true,
+        track: trackDyn
+      });
+      this.#mergeDynamicGroup(coronaRes.group);
+      this.#crownAnchor.add(coronaRes.group);
+      this.#accessoryNodes.corona = coronaRes.group;
     }
 
     this.#motion?.setBaseArmZ(this.#getBaseArmZ());
