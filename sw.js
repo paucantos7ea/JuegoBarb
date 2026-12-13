@@ -1,5 +1,5 @@
-const CACHE_STATIC = 'reino-rosa-static-v25';
-const CACHE_ASSETS = 'reino-rosa-assets-v25';
+const CACHE_STATIC = 'reino-rosa-static-v26';
+const CACHE_ASSETS = 'reino-rosa-assets-v26';
 
 const PRECACHE_URLS = [
   './',
@@ -40,14 +40,10 @@ const PRECACHE_URLS = [
   './js/world/WaterSystem.js',
   './js/world/WorldDecor.js',
   './js/world/WorldThemes.js',
-  './js/characters/CharacterAnatomy.js',
-  './js/characters/CharacterCouture.js',
-  './js/characters/CharacterFaceAtlas.js',
-  './js/characters/CharacterFaceHair.js',
+  './js/characters/CharacterGeometry3D.js',
+  './js/characters/CharacterMaterials.js',
   './js/characters/CharacterMotion.js',
-  './js/characters/CharacterOutline.js',
   './js/characters/CharacterRig.js',
-  './js/characters/CharacterShader.js',
   './js/characters/NPCManager.js',
   './js/characters/PlayerController.js',
   './js/characters/RemotePlayer.js',
