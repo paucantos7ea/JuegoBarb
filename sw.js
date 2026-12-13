@@ -1,5 +1,5 @@
-const CACHE_STATIC = 'reino-rosa-static-v26';
-const CACHE_ASSETS = 'reino-rosa-assets-v26';
+const CACHE_STATIC = 'reino-rosa-static-v27';
+const CACHE_ASSETS = 'reino-rosa-assets-v27';
 
 const PRECACHE_URLS = [
   './',

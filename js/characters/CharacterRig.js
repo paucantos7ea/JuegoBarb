@@ -2,43 +2,39 @@ import * as THREE from 'three';
 import { CatalogData } from './catalog/CatalogData.js';
 import {
   buildSkeleton,
-  buildAnatomy,
-  buildClothes,
+  buildBody,
+  buildFace,
+  changeIris,
   buildHair,
-  buildAccessory,
   hairStyle,
-  retint
+  buildClothes,
+  buildAccessory
 } from './CharacterGeometry3D.js';
 import { CharacterMotion, prepareRide, applyRideMorphs } from './CharacterMotion.js';
 
-function normalize(old, config) {
-  const avatar = CatalogData.getAvatar(config?.avatarId ?? old?.avatarId);
-  const base = !old || avatar.id !== old.avatarId ? CatalogData.getDefaultAppearance(avatar.id) : old;
-  const ap = { ...base };
-  if (config) {
-    for (const [k, v] of Object.entries(config)) if (v !== undefined) ap[k] = v;
-  }
-  ap.avatarId = avatar.id;
-  ap.outfitId = CatalogData.getOutfit(ap.outfitId).id;
-  ap.hairId = CatalogData.normalizeHairId(ap.hairId);
-  ap.hairColorId = CatalogData.getHairColor(ap.hairColorId).id;
-  ap.eyeColorId = CatalogData.getEyeColor(ap.eyeColorId).id;
-  ap.skinId = CatalogData.getSkinTone(ap.skinId).id;
-  const ids = Array.isArray(ap.accessories) ? ap.accessories : [];
-  ap.accessories = CatalogData.ACCESSORIES.map((a) => a.id).filter(
+function appearance(previous, config) {
+  const avatar = CatalogData.getAvatar(config?.avatarId ?? previous?.avatarId);
+  const a = previous?.avatarId === avatar.id ? { ...previous } : CatalogData.getDefaultAppearance(avatar.id);
+  if (config) for (const [key, value] of Object.entries(config)) if (value !== undefined) a[key] = value;
+  a.avatarId = avatar.id;
+  a.outfitId = CatalogData.getOutfit(a.outfitId).id;
+  a.skinId = CatalogData.getSkinTone(a.skinId).id;
+  a.hairColorId = CatalogData.getHairColor(a.hairColorId).id;
+  a.eyeColorId = CatalogData.getEyeColor(a.eyeColorId).id;
+  a.hairId = CatalogData.normalizeHairId(a.hairId);
+  const ids = Array.isArray(a.accessories) ? a.accessories : [];
+  a.accessories = CatalogData.ACCESSORIES.map((item) => item.id).filter(
     (id) => ids.includes(id) && !(id === 'tiara' && ids.includes('corona'))
   );
-  return ap;
+  return a;
 }
-
-function localHand(hand, root, out) {
+function handPosition(hand, root, out) {
   out.set(0, 0, 0);
-  for (let bone = hand; bone !== root; bone = bone.parent) {
-    bone.updateMatrix();
-    out.applyMatrix4(bone.matrix);
+  for (let node = hand; node !== root; node = node.parent) {
+    node.updateMatrix();
+    out.applyMatrix4(node.matrix);
   }
 }
-
 export class CharacterRig {
   static AVATARS = CatalogData.AVATARS;
   static OUTFITS = CatalogData.OUTFITS;
@@ -51,19 +47,17 @@ export class CharacterRig {
   #root = new THREE.Group();
   #body = new THREE.Group();
   #motion = new CharacterMotion(this.#root);
-  #bones = null;
-  #accessories = new Map();
   #appearance;
+  #bones = null;
   #targets = null;
-
+  #extras = new Map();
   constructor(initialAppearance = null, _textureFactory = null) {
-    this.#appearance = normalize(null, initialAppearance);
+    this.#appearance = appearance(null, initialAppearance);
     this.#root.rotation.order = 'YXZ';
     this.#root.userData.isCharacter = true;
     this.#body.name = 'bodyGroup';
     this.#root.add(this.#body);
   }
-
   init() {
     if (!this.#bones) this.#dress(null);
     return this.#root;
@@ -77,59 +71,54 @@ export class CharacterRig {
   }
   applyAppearance(config) {
     if (!config) return;
-    const prev = this.#appearance;
-    this.#appearance = normalize(prev, config);
-    if (this.#bones) this.#dress(prev);
+    const old = this.#appearance;
+    this.#appearance = appearance(old, config);
+    if (this.#bones) this.#dress(old);
   }
-
-  #dress(prev) {
-    const ap = this.#appearance,
-      gender = CatalogData.getAvatar(ap.avatarId).gender;
+  #dress(old) {
+    const a = this.#appearance,
+      gender = CatalogData.getAvatar(a.avatarId).gender;
     if (this.#bones?.gender !== gender) {
       this.#release();
-      this.#bones = buildSkeleton(this.#body, gender);
-      buildAnatomy(this.#bones, ap);
-      prev = null;
+      this.#bones = buildSkeleton(this.#body, gender, this.#motion.uniforms);
+      old = null;
     }
     const b = this.#bones;
-    if (!prev || prev.heightScale !== ap.heightScale) this.#root.scale.setScalar(ap.heightScale ?? 1);
-    const style = hairStyle(ap, b.male);
-    if (!prev || style !== hairStyle(prev, b.male)) {
-      b.locks?.dispose();
-      buildHair(b, ap, style);
+    if (!old || old.heightScale !== a.heightScale) this.#root.scale.setScalar(a.heightScale ?? 1);
+    if (!old || old.skinId !== a.skinId) {
+      b.skin?.dispose();
+      b.face?.dispose();
+      b.skin = buildBody(b, a);
+      b.face = buildFace(b, a);
+    } else if (old.eyeColorId !== a.eyeColorId) changeIris(b, a.eyeColorId);
+    const style = hairStyle(a, b.male);
+    if (!old || style !== hairStyle(old, b.male) || a.hairColorId !== old.hairColorId) {
+      b.hair?.dispose();
+      b.hair = buildHair(b, a, style);
     }
     if (
-      !prev ||
-      ap.outfitId !== prev.outfitId ||
-      ap.courtPalette !== prev.courtPalette ||
-      ap.courtSilhouette !== prev.courtSilhouette ||
-      ap.highRes !== prev.highRes
+      !old ||
+      a.outfitId !== old.outfitId ||
+      a.courtPalette !== old.courtPalette ||
+      a.courtSilhouette !== old.courtSilhouette ||
+      a.highRes !== old.highRes
     ) {
       this.#targets = null;
       b.coat?.dispose();
-      buildClothes(b, ap);
+      b.coat = buildClothes(b, a);
       if (this.#motion.riding) this.#mount();
     }
-    if (
-      prev &&
-      (ap.skinId !== prev.skinId || ap.eyeColorId !== prev.eyeColorId || ap.hairColorId !== prev.hairColorId)
-    )
-      retint(b, ap);
-    for (const [id, parts] of this.#accessories) {
-      if (!ap.accessories.includes(id)) {
-        parts.dispose();
-        this.#accessories.delete(id);
-      }
+    for (const [id, part] of this.#extras) {
+      if (a.accessories.includes(id)) continue;
+      part.dispose();
+      this.#extras.delete(id);
     }
-    for (const id of ap.accessories) {
-      if (!this.#accessories.has(id)) this.#accessories.set(id, buildAccessory(b, id));
-    }
-    if (!prev) this.update(0);
+    for (const id of a.accessories) if (!this.#extras.has(id)) this.#extras.set(id, buildAccessory(b, id));
+    if (!old) this.update(0);
   }
-
   #mount() {
     if (this.#bones && !this.#targets) this.#targets = prepareRide(this.#bones);
-    if (this.#targets) applyRideMorphs(this.#targets, this.#motion.getRideWeights());
+    if (this.#targets) applyRideMorphs(this.#targets, this.#motion.weights);
   }
   setRidingMode(isRiding, horseData = null) {
     const m = this.#motion;
@@ -137,18 +126,19 @@ export class CharacterRig {
     if (m.riding === isRiding) return;
     m.riding = isRiding;
     m.weights.T = isRiding ? 1 : 0;
+    this.#motion.uniforms.uRideFactor.value = m.weights.T;
     if (isRiding) this.#mount();
     else if (this.#targets) applyRideMorphs(this.#targets, m.weights);
   }
   update(dt, animState = 'idle', speed = 0, lod = 0) {
     if (!this.#bones) return;
     this.#motion.update(this.#bones, dt, animState, speed, lod);
-    if (this.#targets) applyRideMorphs(this.#targets, this.#motion.getRideWeights());
+    if (this.#targets) applyRideMorphs(this.#targets, this.#motion.weights);
   }
   getHandPositions(outL, outR) {
     if (!this.#bones) return false;
-    localHand(this.#bones.arms[0].hand, this.#root, outL);
-    localHand(this.#bones.arms[1].hand, this.#root, outR);
+    handPosition(this.#bones.arms[0].hand, this.#root, outL);
+    handPosition(this.#bones.arms[1].hand, this.#root, outR);
     return true;
   }
   setWading(active) {
@@ -160,29 +150,30 @@ export class CharacterRig {
   playEmote(id) {
     return this.#motion.playEmote(id);
   }
-  getEmote() {
-    return this.#motion.getEmote();
-  }
   cancelEmote() {
     this.#motion.cancelEmote();
   }
+  getEmote() {
+    return this.#motion.getEmote();
+  }
   resetMotion() {
     this.#motion.resetMotion();
+    this.update(0);
   }
   setOutlineEnabled(_enabled) {}
   setStickerOutlineEnabled(_enabled) {}
-
   #release() {
     if (!this.#bones) return;
-    this.#targets = null;
-    for (const parts of this.#accessories.values()) parts.dispose();
-    this.#accessories.clear();
+    for (const extra of this.#extras.values()) extra.dispose();
+    this.#extras.clear();
     const b = this.#bones;
-    b.parts.dispose();
-    b.locks.dispose();
+    b.skin.dispose();
+    b.face.dispose();
+    b.hair.dispose();
     b.coat.dispose();
     this.#body.clear();
     this.#bones = null;
+    this.#targets = null;
   }
   dispose() {
     this.#release();
